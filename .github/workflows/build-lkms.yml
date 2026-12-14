@@ -59,3 +59,28 @@ jobs:
             kernel-4.9/oppo-a5-4.9.82/bin/*.ko
             kernel-4.9/oppo-a5-4.9.82/apatch/bin/*.ko
             kernel-4.9/oppo-a5-4.9.82/apatch/patches/*.patch
+
+  build-pixel3:
+    name: Build Pixel 3 (blueline 4.9.185) KernelPatch LKM
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make bison flex libssl-dev libelf-dev bc python3 git file kmod gcc-aarch64-linux-gnu
+
+      - name: Build Pixel 3 KernelPatch LKM (official kernel/msm + b1c1_defconfig)
+        run: |
+          bash kernel-4.9/pixel3-4.9.185/apatch/build.sh /tmp/pixel3-kp49
+          modinfo kernel-4.9/pixel3-4.9.185/bin/kernelpatch.ko
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernelpatch-pixel3-4.9.185-ko
+          path: |
+            kernel-4.9/pixel3-4.9.185/bin/*.ko
+            kernel-4.9/pixel3-4.9.185/apatch/patches/*.patch
