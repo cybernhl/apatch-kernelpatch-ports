@@ -1,0 +1,61 @@
+name: Build KernelPatch LKMs
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build-oppo-a5:
+    name: Build OPPO A5 (msm-4.9.82) KernelPatch LKM
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Toolchain Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make bison flex libssl-dev bc gcc-aarch64-linux-gnu
+
+      - name: Fetch Linux 4.9.82 Kernel Source
+        run: |
+          git clone --depth 1 --branch v4.9.82 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git /tmp/linux-4.9
+          cd /tmp/linux-4.9
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCFLAGS="-fcommon" defconfig
+          sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-perf"/' .config
+          echo "CONFIG_TRACEPOINTS=y" >> .config
+          echo "CONFIG_EVENT_TRACING=y" >> .config
+          echo "CONFIG_TRACING=y" >> .config
+          echo "CONFIG_CONSTRUCTORS=y" >> .config
+          echo "CONFIG_MODVERSIONS=y" >> .config
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCFLAGS="-fcommon" olddefconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCFLAGS="-fcommon" modules_prepare
+
+      - name: Apply Pristine Patches & Build KernelPatch LKM
+        run: |
+          cd kernel-4.9/oppo-a5-4.9.82/apatch
+          if [ ! -d "KernelPatch" ] || [ ! -f "KernelPatch/Kbuild" ]; then
+            git clone https://github.com/bmax121/KernelPatch.git KernelPatch
+            cd KernelPatch && git checkout d4c88d6 && cd ..
+          fi
+          bash build.sh
+          cd KernelPatch
+          make -C /tmp/linux-4.9 M=$(pwd)/lkm CONFIG_KP_LKM=m CONFIG_KP_49_COMPAT=y ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCFLAGS="-fcommon" modules
+          mkdir -p ../../bin ../bin
+          find . -name "*.ko" -exec cp {} ../../bin/ \; -exec cp {} ../bin/ \; || true
+          ls -la ../../bin/ ../bin/
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernelpatch-oppo-a5-4.9.82-ko
+          path: |
+            kernel-4.9/oppo-a5-4.9.82/bin/*.ko
+            kernel-4.9/oppo-a5-4.9.82/apatch/bin/*.ko
+            kernel-4.9/oppo-a5-4.9.82/apatch/patches/*.patch
