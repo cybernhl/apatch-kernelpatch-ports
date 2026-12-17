@@ -1,0 +1,28 @@
+diff --git a/lkm/Kbuild b/lkm/Kbuild
+index 62d2bee..763afcf 100644
+--- a/lkm/Kbuild
++++ b/lkm/Kbuild
+@@ -113,6 +113,7 @@ ccflags-y += -include $(KP_LKM_DIR)/compat_4_9/kp49_compat.h
+ ccflags-y += -I$(KP_LKM_DIR)/compat_4_9/compat
+ ccflags-y += -Wno-strict-prototypes -Wno-error=strict-prototypes
+ ccflags-y += -Wno-error=implicit-int
++ccflags-y += -Wno-error=missing-braces
+ 
+ # ★★★ struct module 布局必须与设备一致，否则模块变 [permanent]、rmmod 报 EBUSY。
+ #
+@@ -140,10 +141,11 @@ ccflags-y += -Wno-error=implicit-int
+ # insmod+rmmod 均正常的模块）。所以还差最后 8 字节，由 kbuild/fixmod.py
+ # 把 cleanup_module 重定位从 0x2f8 挪到 0x300 补上——段 0x380 装得下，
+ # 原槽位保持 0，不会写入野指针。
+-ccflags-y += -DCONFIG_TRACEPOINTS=1 -DCONFIG_EVENT_TRACING=1
+-ccflags-y += -DCONFIG_TRACING=1 -DCONFIG_CONSTRUCTORS=1
+-ccflags-y += -DCONFIG_FTRACE_MCOUNT_RECORD=1
+-$(info -- KP 4.9 device compat: ENABLED (struct module forced to 0x380, fixmod.py -> exit@0x300))
++# Pixel 3 / blueline: do NOT force the OPPO struct-module macros above.
++# The official b1c1_defconfig already sets TRACEPOINTS/EVENT_TRACING/TRACING,
++# and leaves CONSTRUCTORS/FTRACE_MCOUNT_RECORD unset, so the autoconf.h
++# layout is the device layout. Forcing them would shift mod->exit.
++$(info -- KP 4.9 device compat: ENABLED (Pixel 3 official config struct module layout))
+ endif
+ 
+ # Keep a trailing newline so config can be appended.

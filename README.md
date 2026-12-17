@@ -1,0 +1,190 @@
+# `apatch-kernelpatch-ports` (KernelPatch Multi-Kernel LKM Compatibility Matrix)
+
+> Multi-kernel porting & compatibility matrix for APatch KernelPatch
+> (`kernelpatch.ko`) on non-GKI Linux 4.9 & 5.4 vendor kernels.
+> Upstream KernelPatch is pinned at `d4c88d6`
+> ([bmax121/KernelPatch](https://github.com/bmax121/KernelPatch),
+> `0.13.9-19-gd4c88d6`) for every target below; upstream code is not
+> edited, all adaptation lives in per-target numbered patches.
+
+## Target matrix
+
+| Device | kernelrelease | Directory | CI job | Symbol-CRC evidence | Real-device loading |
+|---|---|---|---|---|---|
+| OPPO A5 (SDM450) | `msm-4.9.82` | [`kernel-4.9/oppo-a5-4.9.82/`](kernel-4.9/oppo-a5-4.9.82/README.md) | `build-oppo-a5` | Reference port; execve argv semantics (fix22) verified on-device 2026-11-07, see patches README | **Verified** (reference target) |
+| Google Pixel 3 (`blueline`, SDM845) | `4.9.185-g15c0389f9d0d-ab6076840` | [`kernel-4.9/pixel3-4.9.185/`](kernel-4.9/pixel3-4.9.185/README.md) | `build-pixel3` | Official `QQ1A.200205.002` factory kernel `__kcrctab`: **57/57 match**, `module_layout 0xc17c1c8f` | Pending |
+| Moto G34 5G (`fogos`, SM6375/holi) | `5.4.274-moto-00501-g81277149b75b` | [`kernel-5.4/moto/g34/5.4.274-moto-00501-g81277149b75b/`](kernel-5.4/moto/g34/5.4.274-moto-00501-g81277149b75b/README.md) | `build-moto-g34` (matrix `5.4.274-moto-00501`) | Device `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
+| Moto G34 5G (`fogos`) | `5.4.254-moto-00513-g0ce9abe20871` | [`kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/`](kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00513`) | `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
+| Moto G34 5G (`fogos`) | `5.4.254-moto-00509-g37ced30109f0` | [`kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/`](kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00509`) | No direct evidence from this exact build; CRCs proven against the nearby 00513 build (62/62) and inferred identical (same SUBLEVEL/config series) | Pending |
+| Moto G55 | — | [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md) | — | Reserved placeholder; no device evidence yet | — |
+
+Notes on the two 5.4.254 builds: `00509` and `00513` are different
+vendor builds of the same 5.4.254 base. Their symbol CRCs are
+identical (proven against the 00513 `boot.img` kernel), but
+kernelrelease — and therefore module vermagic — differs, so the two
+`.ko` files are **not interchangeable**: each variant directory holds
+its own prebuilt `.ko` named with the moto build number.
+
+Prebuilt `.ko` files are committed in each variant's `bin/` for
+convenience (Pixel 3 and the three Moto G34 variants); CI rebuilds
+every target from source regardless.
+
+## Directory structure
+
+```text
+.
+├── README.md                          # this matrix overview
+├── devices/                           # per-device evidence: config, vermagic.txt, Module.symvers
+│   ├── oppo-a5/                       # CI config (vanilla-derived), vermagic, symvers
+│   ├── pixel3/                        # b1c1_defconfig, factory IKCONFIG, vermagic, symvers
+│   ├── moto-g34/                      # fogos config dump, vermagic, symvers x2 variants
+│   └── redmi-12c/                     # sunstone-5.4.233-config (config only, no port yet)
+├── kernel-4.9/
+│   ├── oppo-a5-4.9.82/                # reference port (patches + build.sh)
+│   └── pixel3-4.9.185/                # Pixel 3 port, bin/ prebuilt .ko
+├── kernel-5.4/
+│   └── moto/
+│       ├── README.md                  # Moto index
+│       ├── g34/
+│       │   ├── README.md              # shared evidence record
+│       │   ├── 5.4.274-moto-00501-g81277149b75b/   # variant README + bin/
+│       │   ├── 5.4.254-moto-00509-g37ced30109f0/   # variant README + bin/
+│       │   ├── 5.4.254-moto-00513-g0ce9abe20871/   # variant README + bin/
+│       │   └── apatch/                # shared build.sh + patches (all G34 variants)
+│       └── g55/                       # reserved placeholder
+└── tools/
+    └── compare_elf.py                 # ELF section / vermagic comparison utility
+```
+
+## CI and artifacts
+
+Workflow: [`.github/workflows/build-lkms.yml`](.github/workflows/build-lkms.yml),
+triggered on push to `master`, `v*` tags, pull requests to `master`,
+and `workflow_dispatch`. Five jobs:
+
+| Job | Artifact |
+|---|---|
+| `build-oppo-a5` | `kernelpatch-oppo-a5-4.9.82-ko` |
+| `build-pixel3` | `kernelpatch-pixel3-4.9.185-ko` |
+| `build-moto-g34` × 3 matrix targets | `moto-g34-<target>-kernelpatch-ko` |
+
+Moto artifacts are staged so the `.ko` sits at the zip root with
+`patches/` beside it, and the job fails if the `.ko` is missing.
+Each target is an independent job: adding a device never modifies a
+verified target's job.
+
+## Building locally
+
+Each target has a reproducible `build.sh` that fetches the pinned
+kernel source, toolchain and KernelPatch `d4c88d6`, applies the
+numbered patches in order (hard failure on conflict), and verifies
+`kernelrelease` before building:
+
+```sh
+# OPPO A5 — see kernel-4.9/oppo-a5-4.9.82/apatch/patches/README.md
+bash kernel-4.9/oppo-a5-4.9.82/apatch/build.sh
+
+# Pixel 3 (official kernel/msm commit + b1c1_defconfig, clang r353983c)
+bash kernel-4.9/pixel3-4.9.185/apatch/build.sh /tmp/pixel3-kp49
+
+# Moto G34 (device config dump, clang r383902b1; TARGET selects variant)
+bash kernel-5.4/moto/g34/apatch/build.sh                                # 5.4.274-moto-00501
+TARGET=5.4.254-moto-00509 bash kernel-5.4/moto/g34/apatch/build.sh
+TARGET=5.4.254-moto-00513 bash kernel-5.4/moto/g34/apatch/build.sh
+```
+
+Because these kernels use `CONFIG_MODVERSIONS=y`, a
+`modules_prepare`-only build would leave `__versions` empty. The
+build scripts compile the built-in kernel objects (avoiding the
+memory-heavy final ThinLTO `vmlinux` link) and reconstruct
+`Module.symvers` from the per-object genksyms `.symversions` CRCs, so
+the module carries real symbol CRCs. The full `kpm/` object set is
+built — nothing is pruned.
+
+Porting rule learned across targets: a verified port to another
+kernel version is a reference approach, not a set of names to match.
+4.9 / 5.4 internals differ, so each change is re-derived against the
+target tree, and every patch's rationale is documented in the
+target's patches README. Forced `-DCONFIG_*` defines from one vendor
+tree are audited before carrying over — they can shift
+`struct module` layout on a device whose official config never
+enabled them.
+
+## How symbol CRCs are proven
+
+CRC agreement is checked against the real device kernel, not assumed
+from a substitute source tree:
+
+1. Unpack the device `boot.img`, restore the kernel Image to ELF
+   (e.g. with `vmlinux-to-elf`), and parse `__ksymtab` / `__kcrctab`
+   across both the `EXPORT_SYMBOL` and `EXPORT_SYMBOL_GPL` tables —
+   the complete CRC table, including GPL-only helpers no stock
+   module imports. On 4.9 the CRC values live in relocation addends
+   and the `__kcrctab` slots read as 0 until boot-time relocation;
+   zeros there are a parsing trap, not evidence.
+2. Compare every `__versions` entry of the built `.ko` against that
+   table and record covered/matching counts in the target README.
+   Results so far: Pixel 3 57/57, Moto G34 00501 62/62, Moto G34
+   00513 62/62 (and 00509 by same-series inference, labelled as
+   such). No CRC override is needed or applied anywhere, and the
+   `.ko` binary is never patched after building.
+3. Where no `boot.img` is available, the union of `__versions`
+   across all stock vendor modules is the fallback; symbols no stock
+   module imports stay explicitly uncovered.
+
+> **GKI CRC warning:** a `*-gki` module directory (e.g.
+> `/vendor/lib/modules/5.4-gki/` on the Moto G34) holds modules with
+> the same vermagic as the vendor modules but built with the GKI
+> config, whose `struct module` differs. Their `module_layout` CRC
+> (`0x1e5b7ab7` on the G34) does **not** apply to the running vendor
+> kernel (`0xfe3c41cc`); applying it would break a correct build.
+> Always identify which batch a device CRC came from.
+
+`disagrees about version of symbol` together with
+`Unknown symbol (err -22)` at load time means a CRC mismatch, not a
+missing symbol. If symbols already proven identical to stock modules
+also disagree, suspect the wrong variant file or a non-stock kernel.
+
+## Reserved / config-only targets
+
+- **Moto G55** — [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md)
+  is a placeholder. Starting the port needs device evidence:
+  `uname -a`, build fingerprint, and ideally a `boot.img` link.
+- **Redmi 12C** — only a dumped config
+  ([`devices/redmi-12c/sunstone-5.4.233-config`](devices/redmi-12c/sunstone-5.4.233-config));
+  no patches, build script or CI job yet.
+
+## Tools
+
+- [`tools/compare_elf.py`](tools/compare_elf.py) — compares section
+  header sizes, MD5/SHA256 hashes and `.modinfo` vermagic of a newly
+  compiled `kernelpatch.ko` against a reference prebuilt module.
+  Paths are set at the top of the script.
+
+## Device kernel configurations
+
+- **OPPO A5**: [`devices/oppo-a5/`](devices/oppo-a5/) — CI config
+  (vanilla 4.9.82 defconfig-derived; no device dump exists),
+  `vermagic.txt`, reconstructed `Module.symvers` (reference only).
+- **Google Pixel 3**: [`devices/pixel3/`](devices/pixel3/) —
+  official `b1c1_defconfig`, the full IKCONFIG extracted from the
+  `QQ1A.200205.002` factory kernel, `vermagic.txt`, and the complete
+  factory-kernel `Module.symvers` (10,870 CRCs).
+- **Motorola Moto G34 5G**: [`devices/moto-g34/`](devices/moto-g34/) —
+  dumped `fogos-5.4.274-config` (also used for the 5.4.254 variants,
+  which have no dump of their own; cross-checked against 254 config
+  fragments, see the G34 README), `vermagic.txt` for all three
+  variants, and complete `Module.symvers` tables for the 00501 and
+  00513 `boot.img` kernels (00509 has no direct table).
+- **Xiaomi Redmi 12C**: [`devices/redmi-12c/`](devices/redmi-12c/) —
+  dumped `sunstone-5.4.233-config`, config only.
+
+## References & acknowledgments
+
+- [bmax121 / KernelPatch](https://github.com/bmax121/KernelPatch) —
+  upstream, pinned at `d4c88d6` (`0.13.9-19`)
+- [WJNKAC / CVE-2026-43499-OPPO-A5-PBBT30](https://github.com/WJNKAC/CVE-2026-43499-OPPO-A5-PBBT30) —
+  OPPO A5 reference source
+- [Haoyu-UT / sesame-root](https://github.com/Haoyu-UT/sesame-root)
+- [Google factory images](https://developers.google.com/android/images) —
+  Pixel 3 `QQ1A.200205.002` stock kernel used for CRC proof
