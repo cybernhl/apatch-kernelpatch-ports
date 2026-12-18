@@ -1,7 +1,8 @@
 # apatch/patches/ —— KernelPatch 5.4（HONOR X9a RMO-NX1）裝置相容補丁
 
 > 本目錄的 0001–0003 複製自 Moto G34 fogos 5.4 patch set，理由與逐項
-> 分類如下文（原文保留）。HONOR X9a 使用相同 5.4.274 holi 替代 tree
+> 分類如下文；其中 tree 證據指替代 tree（Motorola 5.4.274 holi），
+> 不是 HONOR 原廠 tree。HONOR X9a 使用相同 5.4.274 holi 替代 tree
 > （Motorola kernel-msm e76be71a）與 QGKI 合併 config，patch 全部
 > apply 並編譯通過，無需 HONOR 專屬 patch；但 HONOR 原廠 kernel
 > 未公開、config 為推測，CRC 與實機載入皆未驗證，見
@@ -28,7 +29,7 @@
 | p4d 折疊宏、`thread_pid` 宏 | 不需要。5.4 arm64 有 folded p4d、`thread_pid` 欄位 |
 | user-sp 棧頂推導、`phys_from_virt` kimage 宏 | 不需要。精確 config 建置下 `current_user_stack_pointer()` 與 init_mm 頁表走法正確 |
 | SELinux 直寫 `task_security_struct.sid`（cred->security+4） | **不要搬，有害**。5.4 有 LSM blob sharing，須加 `selinux_blob_sizes.lbs_cred` 偏移；上游原生 accctl 已正確 |
-| forced defines（TRACEPOINTS/EVENT_TRACING/TRACING/CONSTRUCTORS/FTRACE_MCOUNT_RECORD） | **不要搬，有害**。fogos config 前三者已 y，後兩者為 n；強制打開會移動 `struct module` 的 exit 偏移（正是 OPPO 要修的那種不一致，反向重演）。精確 config 建置下布局由 autoconf.h 自然正確 |
+| forced defines（TRACEPOINTS/EVENT_TRACING/TRACING/CONSTRUCTORS/FTRACE_MCOUNT_RECORD） | **不要搬，有害**。QGKI 合併 config 前三者已 y，後兩者未開（FUNCTION_TRACER 未開）；強制打開會移動 `struct module` 的 exit 偏移（正是 OPPO 要修的那種不一致，反向重演）。精確 config 建置下布局由 autoconf.h 自然正確 |
 | `dir_context.actor` 指定初始化器 | 不需要。const 已於 4.17 移除 |
 | kpm 物件摘除（build.sh sed） | 不需要。5.4 保留完整物件集編譯通過 |
 | `fallthrough` 空定義 | 不需要（Motorola 5.4 已 backport）；0001 保留 guard 為 no-op 防 vanilla 5.4 |
@@ -42,7 +43,7 @@
 - `kallsyms_lookup_name`：**未 export**（mainline 5.7 de-export 的
   backport；GKI 5.10 反而有）。直接連結會在 insmod 時 unresolved。
   0001 以 kprobe-by-name 恢復其位址（`register_kprobe` 是
-  EXPORT_SYMBOL_GPL，fogos `CONFIG_KPROBES=y`），全 LKM 改呼叫
+  EXPORT_SYMBOL_GPL，QGKI 合併 config `CONFIG_KPROBES=y`），全 LKM 改呼叫
   `kp_kallsyms_lookup_name()`。
 - `__flush_dcache_area`：有宣告、未 export。改走已 export 的
   `__flush_icache_range`（dc civac + ic ivau，涵蓋所需 dcache clean）。
@@ -137,70 +138,38 @@ OPPO 4.9 只提供做法/紀律（釘版、numbered patch、語義教訓）；�
 識別字、無 6 參 syscall handler、無 `addr_limit` 假設、無直寫 sid、
 無 forced defines。
 
-| 項目 | 4.9 OPPO 做法 | 5.10+ 上游假設 | 5.4.274 / 5.4.254 實際（tree 證據） | 本移植處理 |
+| 項目 | 4.9 OPPO 做法 | 5.10+ 上游假設 | 替代 tree 5.4.274 實際（tree 證據） | 本移植處理 |
 |---|---|---|---|---|
 | syscall ABI | 表項 6 參，局部 regs 拷貝 | pt_regs wrapper | pt_regs wrapper（4.17+）；`CONFIG_ARCH_HAS_SYSCALL_WRAPPER=y`，regs 為真實 pt_regs（sp/pc 有效） | 用上游 pt_regs handler，不搬 6 參 |
-| `kallsyms_lookup_name` | 4.9 有 export，直連 | GKI 有 export，直連 | **兩 tree 皆未 export**（`kernel/kallsyms.c` 無 EXPORT，sha256 相同） | kprobe-by-name 恢復（`register_kprobe` EXPORT_SYMBOL_GPL，`CONFIG_KPROBES=y`） |
-| `copy_to_kernel_nofault` | 4.9 名 `probe_kernel_write`，宏映射 | 5.8+ 新名 | 兩 tree 皆無新名宣告（`include/linux/uaccess.h` 相同）；`probe_kernel_write` EXPORT_SYMBOL_GPL（`mm/maccess.c` 相同） | 宏映射到 `probe_kernel_write`（語義相同：nofault 寫 kernel 記憶體） |
-| `fallthrough` | 4.9 無，空定義 | 5.9+ 宏 | **兩 tree 已 backport**（`compiler_attributes.h:200` 定義） | guard 保留但為 no-op，僅防 vanilla 5.4 |
-| dcache flush | `__flush_dcache_area` 未 export，繞 init_mm 直寫 | `dcache_clean_inval_poc`（android13-5.10 backport） | 兩 tree：`__flush_dcache_area` 有宣告未 export；`__flush_icache_range` EXPORT_SYMBOL（`arch/arm64/mm/flush.c` 相同） | flush 走 `__flush_icache_range`；init_mm 頁表走法保留（精確 config） |
-| fixmap | `__set_fixmap` 未 export，繞開 | 直呼 `set_fixmap_offset` | 兩 tree：`__set_fixmap` 皆未 export（`asm/fixmap.h` 相同） | kallsyms 解析 `__set_fixmap`（偏好 `.cfi_jt`）後呼叫 |
-| `find_get_task_by_vpid` | 未 export，自製 find_vpid+pid_task | 直接用 | 兩 tree：函式存在未 export；`find_task_by_vpid` EXPORT_SYMBOL_GPL（`kernel/pid.c` 相同） | find_task_by_vpid + get_task_struct（RCU 下），refcount 語義相同 |
-| `PTE_GP` | 宏定義 0 | 5.5+ 有 PTE_GP | 兩 tree：有 `PTE_PXN`（bit53）無 `PTE_GP`（`pgtable-hwdef.h` 相同） | 獨立守衛定義 bit50（無 BTI 清除無害） |
-| SELinux cred | 直寫 sid（cred->security+4） | lbs_cred 偏移 | 兩 tree：LSM blob sharing，`objsec.h` 相同，`security_secctx_to_secid` EXPORT_SYMBOL | 用上游 lbs_cred 路徑；只搬「轉域軟失敗」語義 |
-| `kernel_read` | 值傳 pos 簽名，適配宏 | `loff_t*` 簽名 | 兩 tree：`loff_t*` 簽名，EXPORT_SYMBOL_NS(ANDROID_GKI_VFS)（`fs/read_write.c` 相同） | 不搬宏；modinfo import_ns 由上游 MODULE_IMPORT_NS 產生 |
-| struct module 布局 | forced defines 補齊 + fixmod | DDK 樹 config 一致 | fogos dump：TRACEPOINTS/EVENT_TRACING/TRACING=y，CONSTRUCTORS/FTRACE_MCOUNT_RECORD=n（FUNCTION_TRACER 未開） | 無 forced defines，布局由裝置 config 的 autoconf.h 決定 |
-| CFI/LTO/SCS | 4.9 無 CFI | GKI CFI jump table | 兩裝置 config：CFI_CLANG=y（非 permissive）、LTO_CLANG+THINLTO、SHADOW_CALL_STACK=y、PTR_AUTH=y、無 BTI | 同樹同 config 同 clang 建置；間接呼叫解析偏好 `.cfi_jt`，bootstrap 呼叫標 no_sanitize(cfi) |
+| `kallsyms_lookup_name` | 4.9 有 export，直連 | GKI 有 export，直連 | **替代 tree未 export**（`kernel/kallsyms.c` 無 EXPORT） | kprobe-by-name 恢復（`register_kprobe` EXPORT_SYMBOL_GPL，`CONFIG_KPROBES=y`） |
+| `copy_to_kernel_nofault` | 4.9 名 `probe_kernel_write`，宏映射 | 5.8+ 新名 | 替代 tree無新名宣告；`probe_kernel_write` EXPORT_SYMBOL_GPL | 宏映射到 `probe_kernel_write`（語義相同：nofault 寫 kernel 記憶體） |
+| `fallthrough` | 4.9 無，空定義 | 5.9+ 宏 | **替代 tree 已 backport**（`compiler_attributes.h:200` 定義） | guard 保留但為 no-op，僅防 vanilla 5.4 |
+| dcache flush | `__flush_dcache_area` 未 export，繞 init_mm 直寫 | `dcache_clean_inval_poc`（android13-5.10 backport） | 替代 tree：`__flush_dcache_area` 有宣告未 export；`__flush_icache_range` EXPORT_SYMBOL | flush 走 `__flush_icache_range`；init_mm 頁表走法保留 |
+| fixmap | `__set_fixmap` 未 export，繞開 | 直呼 `set_fixmap_offset` | 替代 tree：`__set_fixmap` 皆未 export | kallsyms 解析 `__set_fixmap`（偏好 `.cfi_jt`）後呼叫 |
+| `find_get_task_by_vpid` | 未 export，自製 find_vpid+pid_task | 直接用 | 替代 tree：函式存在未 export；`find_task_by_vpid` EXPORT_SYMBOL_GPL | find_task_by_vpid + get_task_struct（RCU 下），refcount 語義相同 |
+| `PTE_GP` | 宏定義 0 | 5.5+ 有 PTE_GP | 替代 tree：有 `PTE_PXN`（bit53）無 `PTE_GP` | 獨立守衛定義 bit50（無 BTI 清除無害） |
+| SELinux cred | 直寫 sid（cred->security+4） | lbs_cred 偏移 | 替代 tree：LSM blob sharing，`security_secctx_to_secid` EXPORT_SYMBOL | 用上游 lbs_cred 路徑；只搬「轉域軟失敗」語義 |
+| `kernel_read` | 值傳 pos 簽名，適配宏 | `loff_t*` 簽名 | 替代 tree：`loff_t*` 簽名，EXPORT_SYMBOL_NS(ANDROID_GKI_VFS) | 不搬宏；modinfo import_ns 由上游 MODULE_IMPORT_NS 產生 |
+| struct module 布局 | forced defines 補齊 + fixmod | DDK 樹 config 一致 | QGKI 合併 config：TRACEPOINTS/EVENT_TRACING/TRACING=y，CONSTRUCTORS/FTRACE_MCOUNT_RECORD 未開（FUNCTION_TRACER 未開） | 無 forced defines，布局由合併 config 的 autoconf.h 決定（裝置 config 未知，屬未驗證項） |
+| CFI/LTO/SCS | 4.9 無 CFI | GKI CFI jump table | QGKI 合併 config：CFI_CLANG=y、LTO_CLANG=y、SHADOW_CALL_STACK=y、ARM64_PTR_AUTH=y | 替代 tree + 合併 config 建置（HONOR 原廠 config/clang 未知）；間接呼叫解析偏好 `.cfi_jt`，bootstrap 呼叫標 no_sanitize(cfi) |
 | execve argv | 0002 兩路徑（6 參入口、addr_limit 順序敏感） | 單路徑截斷、覆寫用戶緩衝、寫用戶棧 | pt_regs 真實、commit_creds 不切 addr_limit（順序不敏感但保留先寫後提權）、短緩衝溢位與版本無關 | 0002 語義 + pt_regs 實作；只寫 8 字節指標槽 |
 
-### 5.4.274 vs 5.4.254 分別核對
+## 建置與驗證紀錄（HONOR X9a）
 
-兩棵公開 tree：274 = `e76be71a…`（u1ufns34.41-98-3-11），
-254 = `3f16e8ce…`（u1tcs34.22-64-6-1）。逐檔 sha256 比對與本移植
-相關的 header/原始碼：`kernel/kallsyms.c`、`arch/arm64/mm/flush.c`、
-`asm/fixmap.h`、`kernel/pid.c`、`mm/maccess.c`、`fs/read_write.c`、
-`asm/pgtable-hwdef.h`、`asm/cacheflush.h`、`linux/uaccess.h`、
-`linux/sched.h`、`linux/pid.h`、`selinux/objsec.h`、`asm/syscall.h`、
-`linux/kprobes.h`、`linux/module.h`、moto-holi/moto-holi-fogos
-ext_config、holi_QGKI.config、gki_defconfig **全部相同**；上表每個
-export 有無在兩 tree 結論一致。已知差異：`security/security.c`、
-`include/linux/fs.h`、`kernel/module.c` 內容不同（但
-`security_secctx_to_secid` export 兩邊皆有）；`holi_GKI.config`
-254 版開 `TRIM_UNUSED_KSYMS` + whitelist、274 版關閉——裝置 dump
-config 為關閉，且本建置用 dump config，兩邊皆以
-`# CONFIG_TRIM_UNUSED_KSYMS is not set` 建置，與 274 裝置一致；
-254 裝置實際是否 trim 未知（見下假設）。
+本地建置（2026-12-18，clang r383902b1，完整物件集含 kpm）：
 
-**254 config 假設（明標）**：254 無裝置 dump config，建置借用 274
-dump。交叉核對：254 tree 自帶 fragment（gki_defconfig +
-holi_QGKI.config + moto-holi.config + moto-holi-fogos.config）給出
-`KPROBES=y`、`SHADOW_CALL_STACK=y`、`LTO_CLANG=y`、`CFI_CLANG=y`、
-`MODVERSIONS=y`、`LOCALVERSION="-moto"`、`FOGOS_DTB=y`，與借用
-config 的關鍵值吻合；借用 config 對 254 tree 跑 `olddefconfig`
-僅差 LOCALVERSION 覆寫、`CONFIG_RELR`/`TOOLS_SUPPORT_RELR` 預設、
-`CONFIG_QCOM_MINIDUMP_ENCRYPT`（254 tree 無此符號被丟棄）與數個
-新增的 not-set 行。關鍵 config（CFI/LTO/SCS/MODVERSIONS/
-MODULE_UNLOAD/KPROBES/KALLSYMS_ALL/ARCH_HOLI/FOGOS_DTB）兩邊
-olddefconfig 後一致。但 254 裝置的完整 config、clang 版本、
-TRIM_UNUSED_KSYMS 狀態仍是假設，CRC 風險高於 274，實機驗證為準。
+| 項目 | 值 |
+|---|---|
+| kernelrelease | `5.4.274-qgki-g6bced53b6b8b` |
+| vermagic | `5.4.274-qgki-g6bced53b6b8b SMP preempt mod_unload modversions aarch64` |
+| 檔案 | `../../5.4.274-qgki-g6bced53b6b8b/bin/honor-x9a-5.4.274-qgki-kernelpatch.ko` 2,044,808 B |
+| SHA256 | `f898b225f3f25d00c67068870b26172a42bf964431e821ad42f60223507ec548` |
+| Module.symvers | 12,356 符號（替代 tree + QGKI 合併 config 重建，未驗證） |
+| module_layout CRC | `0xfe3c41cc`（genksyms 值，未經 HONOR 裝置證據證明） |
+| __versions | 62 筆 |
+| CI | run 50223570532，六 job 全 success（含 `build-honor-x9a`） |
 
-## 建置與驗證紀錄
-
-本地建置（2026-12-15，clang r383902b1，完整物件集含 kpm，0 warning）：
-
-| | 5.4.274 | 5.4.254 |
-|---|---|---|
-| kernelrelease | `5.4.274-moto-00501-g81277149b75b` | `5.4.254-moto-00509-g37ced30109f0` |
-| vermagic | `5.4.274-moto-00501-g81277149b75b SMP preempt mod_unload modversions aarch64` | `5.4.254-moto-00509-g37ced30109f0 SMP preempt mod_unload modversions aarch64` |
-| 檔案 | `5.4.274-moto-00501-g81277149b75b/bin/moto-g34-5.4.274-moto-00501-kernelpatch.ko` 2063816 B | `5.4.254-moto-00509-g37ced30109f0/bin/moto-g34-5.4.254-moto-00509-kernelpatch.ko` 2063688 B |
-| SHA256 | `a1b5042cf6d4be915536df702f8a4d47faae93cc4b2e7017a9c2901dcf25e4e3` | `512bebe5ffcdce6ade9191c9531a84a2e17f6355d109ce8091a84f9d5d34f6ee` |
-| Module.symvers | 13144 符號 | 13134 符號 |
-| module_layout CRC | `0xfe3c41cc` | `0xfe3c41cc`（相同） |
-| __versions | 62 筆（61 UND + module_layout） | 62 筆 |
-| this_module / cleanup reloc | 0x380 / 0x338（init 0x178） | 0x380 / 0x338（init 0x178） |
-| UND | 61，全部正常 kernel export，無 kp_* 內部未解析、無 kallsyms_lookup_name | 61，同左 |
-
-三支 patch 對 pristine `d4c88d6` 逐支 `git apply --check` 通過，
-apply 後與編輯樹一致。重點邊界：exact 裝置 commit 未公開，CRC 來自
-最接近的同 SUBLEVEL 公開 tree + 裝置 config + 裝置 clang；實機載入
-驗證未做，dmesg 先看 unknown symbol / symbol version / CFI。
+未驗證：HONOR 原廠 source 未公開、無裝置 config dump，CRC 是否與
+真實 HONOR kernel 一致未知，實機載入未測。取得 `/proc/config.gz`、
+原廠模組或 boot.img 後，須以其 config/`__kcrctab` 校正本紀錄；
+insmod 失敗時 dmesg 先看 unknown symbol / symbol version / CFI。
