@@ -176,3 +176,52 @@ jobs:
           name: honor-x9a-5.4.274-qgki-kernelpatch-ko
           path: artifact-honor-x9a-5.4.274-qgki/**
           if-no-files-found: error
+
+  build-sony:
+    name: Build Sony ${{ matrix.target }} KernelPatch LKM
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: xperia-5-iii
+            ko: sony-xperia-5-iii-5.4.210-qgki-kernelpatch.ko
+          - target: xperia-10-v
+            ko: sony-xperia-10-v-5.4.295-qgki-kernelpatch.ko
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make bison flex libssl-dev bc libelf-dev cpio xz-utils gcc-aarch64-linux-gnu
+
+      - name: Build KernelPatch LKM (pinned clang r383902b1, QGKI config)
+        env:
+          TARGET: ${{ matrix.target }}
+          WORKDIR: ${{ runner.temp }}/sony-${{ matrix.target }}
+          JOBS: '4'
+        run: |
+          bash kernel-5.4/sony/apatch/build.sh
+
+      - name: Stage Artifact (ko at zip root)
+        env:
+          WORKDIR: ${{ runner.temp }}/sony-${{ matrix.target }}
+        run: |
+          KO="$WORKDIR/${{ matrix.ko }}"
+          test -f "$KO" || { echo "::error::missing built ko: $KO"; exit 1; }
+          STAGE="$GITHUB_WORKSPACE/artifact-sony-${{ matrix.target }}"
+          mkdir -p "$STAGE/patches"
+          cp "$KO" "$STAGE/"
+          cp kernel-5.4/sony/apatch/patches/*.patch "$STAGE/patches/"
+          test -f "$STAGE/${{ matrix.ko }}"
+          ls -laR "$STAGE"
+          sha256sum "$STAGE/${{ matrix.ko }}"
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sony-${{ matrix.target }}-kernelpatch-ko
+          path: artifact-sony-${{ matrix.target }}/**
+          if-no-files-found: error
