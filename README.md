@@ -158,8 +158,11 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
 
 - [`tools/compare_elf.py`](tools/compare_elf.py) — compares section
   header sizes, MD5/SHA256 hashes and `.modinfo` vermagic of a newly
-  compiled `kernelpatch.ko` against a reference prebuilt module.
-  Paths are set at the top of the script.
+  compiled `kernelpatch.ko` against a reference prebuilt module:
+
+  ```sh
+  python3 tools/compare_elf.py <new.ko> <reference.ko>
+  ```
 
 ## Device kernel configurations
 

@@ -1,7 +1,12 @@
-import os, struct, hashlib
+#!/usr/bin/env python3
+"""Compare two kernel modules: size, hashes, .modinfo and section sizes.
 
-ci_path = "/tmp/ci_fresh_compare/bin/kernelpatch.ko"
-orig_path = "/ref/CVE-2026-43499-OPPO-A5-PBBT30/main/bin/kernelpatch.ko"
+Usage: compare_elf.py <new.ko> <reference.ko>
+"""
+import hashlib
+import struct
+import sys
+
 
 def parse_elf_sections(path):
     with open(path, "rb") as f:
@@ -44,27 +49,38 @@ def parse_elf_sections(path):
         
     return {"size": size, "md5": md5, "sha256": sha256, "sections": sections, "modinfo": modinfo_text}
 
-ci = parse_elf_sections(ci_path)
-orig = parse_elf_sections(orig_path)
 
-print("==================================================")
-print("          ELF BINARY COMPARISON REPORT           ")
-print("==================================================")
-print("CI Build Binary Size:       %d bytes" % ci["size"])
-print("Original Prebuilt Size:     %d bytes" % orig["size"])
-print("CI Build MD5:               %s" % ci["md5"])
-print("Original Prebuilt MD5:      %s" % orig["md5"])
-print("-" * 50)
-print("CI Build vermagic/modinfo:")
-print("  ", ci["modinfo"][:300])
-print("Original vermagic/modinfo:")
-print("  ", orig["modinfo"][:300])
-print("-" * 50)
-print("%-30s | %-15s | %-15s" % ("Section Name", "CI Size (hex)", "Orig Size (hex)"))
-print("-" * 65)
-all_sec_names = sorted(set(list(ci["sections"].keys()) + list(orig["sections"].keys())))
-for name in all_sec_names:
-    if not name: continue
-    ci_sz = "0x%x" % ci["sections"][name]["size"] if name in ci["sections"] else "MISSING"
-    orig_sz = "0x%x" % orig["sections"][name]["size"] if name in orig["sections"] else "MISSING"
-    print("%-30s | %-15s | %-15s" % (name, ci_sz, orig_sz))
+def main(argv):
+    if len(argv) != 3:
+        print("usage: compare_elf.py <new.ko> <reference.ko>", file=sys.stderr)
+        return 2
+    ci_path, orig_path = argv[1], argv[2]
+    ci = parse_elf_sections(ci_path)
+    orig = parse_elf_sections(orig_path)
+
+    print("==================================================")
+    print("          ELF BINARY COMPARISON REPORT           ")
+    print("==================================================")
+    print("CI Build Binary Size:       %d bytes" % ci["size"])
+    print("Original Prebuilt Size:     %d bytes" % orig["size"])
+    print("CI Build MD5:               %s" % ci["md5"])
+    print("Original Prebuilt MD5:      %s" % orig["md5"])
+    print("-" * 50)
+    print("CI Build vermagic/modinfo:")
+    print("  ", ci["modinfo"][:300])
+    print("Original vermagic/modinfo:")
+    print("  ", orig["modinfo"][:300])
+    print("-" * 50)
+    print("%-30s | %-15s | %-15s" % ("Section Name", "CI Size (hex)", "Orig Size (hex)"))
+    print("-" * 65)
+    all_sec_names = sorted(set(list(ci["sections"].keys()) + list(orig["sections"].keys())))
+    for name in all_sec_names:
+        if not name: continue
+        ci_sz = "0x%x" % ci["sections"][name]["size"] if name in ci["sections"] else "MISSING"
+        orig_sz = "0x%x" % orig["sections"][name]["size"] if name in orig["sections"] else "MISSING"
+        print("%-30s | %-15s | %-15s" % (name, ci_sz, orig_sz))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
