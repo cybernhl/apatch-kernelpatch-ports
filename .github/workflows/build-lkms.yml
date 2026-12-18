@@ -136,3 +136,43 @@ jobs:
           name: moto-g34-${{ matrix.target }}-kernelpatch-ko
           path: artifact-moto-g34-${{ matrix.target }}/**
           if-no-files-found: error
+
+  build-honor-x9a:
+    name: Build HONOR X9a (RMO-NX1 5.4.274-qgki) KernelPatch LKM
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make bison flex libssl-dev bc libelf-dev cpio xz-utils gcc-aarch64-linux-gnu
+
+      - name: Build KernelPatch LKM (pinned clang r383902b1, QGKI config)
+        env:
+          WORKDIR: ${{ runner.temp }}/honor-x9a-5.4.274-qgki
+          JOBS: '4'
+        run: |
+          bash kernel-5.4/honor/x9a/apatch/build.sh
+
+      - name: Stage Artifact (ko at zip root)
+        env:
+          WORKDIR: ${{ runner.temp }}/honor-x9a-5.4.274-qgki
+        run: |
+          KO="$WORKDIR/honor-x9a-5.4.274-qgki-kernelpatch.ko"
+          test -f "$KO" || { echo "::error::missing built ko: $KO"; exit 1; }
+          STAGE="$GITHUB_WORKSPACE/artifact-honor-x9a-5.4.274-qgki"
+          mkdir -p "$STAGE/patches"
+          cp "$KO" "$STAGE/"
+          cp kernel-5.4/honor/x9a/apatch/patches/*.patch "$STAGE/patches/"
+          test -f "$STAGE/honor-x9a-5.4.274-qgki-kernelpatch.ko"
+          ls -laR "$STAGE"
+          sha256sum "$STAGE/honor-x9a-5.4.274-qgki-kernelpatch.ko"
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: honor-x9a-5.4.274-qgki-kernelpatch-ko
+          path: artifact-honor-x9a-5.4.274-qgki/**
+          if-no-files-found: error

@@ -16,6 +16,7 @@
 | Moto G34 5G (`fogos`, SM6375/holi) | `5.4.274-moto-00501-g81277149b75b` | [`kernel-5.4/moto/g34/5.4.274-moto-00501-g81277149b75b/`](kernel-5.4/moto/g34/5.4.274-moto-00501-g81277149b75b/README.md) | `build-moto-g34` (matrix `5.4.274-moto-00501`) | Device `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`) | `5.4.254-moto-00513-g0ce9abe20871` | [`kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/`](kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00513`) | `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`) | `5.4.254-moto-00509-g37ced30109f0` | [`kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/`](kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00509`) | No direct evidence from this exact build; CRCs proven against the nearby 00513 build (62/62) and inferred identical (same SUBLEVEL/config series) | Pending |
+| HONOR X9a 5G (`RMO-NX1`, SM6375/holi) | `5.4.274-qgki-g6bced53b6b8b` | [`kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/`](kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md) | `build-honor-x9a` | **Unproven**: HONOR source unpublished, no device config dump; substitute holi tree + QGKI merge config, `module_layout 0xfe3c41cc` from genksyms only | Pending |
 | Moto G55 | — | [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md) | — | Reserved placeholder; no device evidence yet | — |
 
 Notes on the two 5.4.254 builds: `00509` and `00513` are different
@@ -26,7 +27,7 @@ kernelrelease — and therefore module vermagic — differs, so the two
 its own prebuilt `.ko` named with the moto build number.
 
 Prebuilt `.ko` files are committed in each variant's `bin/` for
-convenience (Pixel 3 and the three Moto G34 variants); CI rebuilds
+convenience (Pixel 3, the three Moto G34 variants and HONOR X9a); CI rebuilds
 every target from source regardless.
 
 ## Directory structure
@@ -38,11 +39,16 @@ every target from source regardless.
 │   ├── oppo-a5/                       # CI config (vanilla-derived), vermagic, symvers
 │   ├── pixel3/                        # b1c1_defconfig, factory IKCONFIG, vermagic, symvers
 │   ├── moto-g34/                      # fogos config dump, vermagic, symvers x2 variants
+│   ├── honor-x9a/                     # QGKI substitute config, vermagic, symvers (unproven)
 │   └── redmi-12c/                     # sunstone-5.4.233-config (config only, no port yet)
 ├── kernel-4.9/
 │   ├── oppo-a5-4.9.82/                # reference port (patches + build.sh)
 │   └── pixel3-4.9.185/                # Pixel 3 port, bin/ prebuilt .ko
 ├── kernel-5.4/
+│   ├── honor/
+│   │   └── x9a/
+│   │       ├── 5.4.274-qgki-g6bced53b6b8b/   # variant README + bin/
+│   │       └── apatch/                # build.sh + patches
 │   └── moto/
 │       ├── README.md                  # Moto index
 │       ├── g34/
@@ -60,15 +66,16 @@ every target from source regardless.
 
 Workflow: [`.github/workflows/build-lkms.yml`](.github/workflows/build-lkms.yml),
 triggered on push to `master`, `v*` tags, pull requests to `master`,
-and `workflow_dispatch`. Five jobs:
+and `workflow_dispatch`. Six jobs:
 
 | Job | Artifact |
 |---|---|
 | `build-oppo-a5` | `kernelpatch-oppo-a5-4.9.82-ko` |
 | `build-pixel3` | `kernelpatch-pixel3-4.9.185-ko` |
 | `build-moto-g34` × 3 matrix targets | `moto-g34-<target>-kernelpatch-ko` |
+| `build-honor-x9a` | `honor-x9a-5.4.274-qgki-kernelpatch-ko` |
 
-Moto artifacts are staged so the `.ko` sits at the zip root with
+Moto and HONOR artifacts are staged so the `.ko` sits at the zip root with
 `patches/` beside it, and the job fails if the `.ko` is missing.
 Each target is an independent job: adding a device never modifies a
 verified target's job.
@@ -91,6 +98,9 @@ bash kernel-4.9/pixel3-4.9.185/apatch/build.sh /tmp/pixel3-kp49
 bash kernel-5.4/moto/g34/apatch/build.sh                                # 5.4.274-moto-00501
 TARGET=5.4.254-moto-00509 bash kernel-5.4/moto/g34/apatch/build.sh
 TARGET=5.4.254-moto-00513 bash kernel-5.4/moto/g34/apatch/build.sh
+
+# HONOR X9a (substitute holi tree + QGKI merge config, clang r383902b1)
+bash kernel-5.4/honor/x9a/apatch/build.sh
 ```
 
 Because these kernels use `CONFIG_MODVERSIONS=y`, a
@@ -179,6 +189,10 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
   fragments, see the G34 README), `vermagic.txt` for all three
   variants, and complete `Module.symvers` tables for the 00501 and
   00513 `boot.img` kernels (00509 has no direct table).
+- **HONOR X9a 5G**: [`devices/honor-x9a/`](devices/honor-x9a/) —
+  substitute QGKI-merge config (not a device dump), `vermagic.txt`,
+  and reconstructed `Module.symvers`; CRCs unproven against the real
+  HONOR kernel.
 - **Xiaomi Redmi 12C**: [`devices/redmi-12c/`](devices/redmi-12c/) —
   dumped `sunstone-5.4.233-config`, config only.
 
