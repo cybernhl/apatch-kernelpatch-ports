@@ -6,21 +6,27 @@
 # user/release-keys, kernel 5.4.274-qgki-g6bced53b6b8b, SM6375 (holi),
 # Android 13.
 #
-# HONOR does not publish this kernel source (no official repo found;
-# commit 6bced53b6b8b is not in any public tree we could locate), and no
-# device config dump exists yet. Substitute: the closest published
-# same-SUBLEVEL holi tree (Motorola kernel-msm e76be71a, 5.4.274) with
-# the QGKI config the release string implies: gki_defconfig +
-# vendor/holi_GKI.config + vendor/holi_QGKI.config merged (the QGKI
-# fragment itself sets CONFIG_LOCALVERSION="-qgki"), LOCALVERSION
-# overridden so kernelrelease matches the device character-for-character.
-# Key values from that merge: CFI_CLANG/LTO_CLANG/SHADOW_CALL_STACK/
-# MODVERSIONS/KPROBES/PREEMPT/MODULE_UNLOAD all =y (gki_defconfig).
-# CRCs are genksyms values from this substitute tree/config and are
-# UNPROVEN against the real HONOR kernel until Sit provides
-# /proc/config.gz, stock modules or a boot.img, or the module loads.
-# Toolchain: clang r383902b1 (same pin as Moto G34; HONOR's exact
-# compiler is unknown without /proc/version).
+# HONOR does not publish this kernel source (commit 6bced53b6b8b is not
+# in any public tree we could locate). Substitute tree: the closest
+# published same-SUBLEVEL holi tree (Motorola kernel-msm e76be71a,
+# 5.4.274). Config: the real device /proc/config.gz dump supplied
+# 2026-12-21 (devices/honor-x9a/honor-x9a-5.4.274-qgki-config),
+# replacing the earlier inferred QGKI merge config. Deviations, none
+# affecting genksyms types: LOCALVERSION="-qgki-g6bced53b6b8b" with
+# LOCALVERSION_AUTO off (device: "-qgki" + AUTO git suffix),
+# MODULE_SIG_ALL off and MODULE_SIG_KEY=certs/signing_key.pem (the
+# device honor_signing_key.pem is unavailable; MODULE_SIG/FORCE kept).
+# NOTE: device config has MODULE_SIG_FORCE=y, so an unsigned module
+# may be rejected by finit_module even with correct CRCs unless the
+# loading path bypasses signature checking. CRCs are genksyms values
+# from the substitute tree + device config and remain UNPROVEN
+# against the real HONOR kernel (456 HONOR-only config symbols have
+# no Kconfig in the substitute tree) until a 337 boot.img __kcrctab,
+# vendor stock modules, or a real-device load proves them. The two
+# stock modules supplied 2026-12-21 came from /vendor/lib/modules/
+# 5.4-gki/ (GKI modules, module_layout 0x1e5b7ab7) and must not be
+# used as vendor-kernel CRC evidence.
+# Toolchain: clang r383902b1, confirmed by the device /proc/version.
 #
 # Usage: bash build.sh
 # Env overrides: WORKDIR, JOBS, KERNEL_SRC, TOOLCHAIN_DIR, KP_DIR
@@ -112,19 +118,10 @@ kbuild() {
     HOSTCC=gcc LOCALVERSION= "$@"
 }
 
-echo "== [4/6] config (gki_defconfig + holi_GKI + holi_QGKI, LOCALVERSION override) =="
+echo "== [4/6] config (device /proc/config.gz dump, 2026-12-21) =="
 mkdir -p "$OUT_DIR"
-# merge_config.sh needs the kconfig tools; run modules_prepare first on
-# a throwaway defconfig is overkill -- merge_config -m only merges text.
-ARCH=arm64 "$KERNEL_SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT_DIR" \
-  "$KERNEL_SRC/arch/arm64/configs/gki_defconfig" \
-  "$KERNEL_SRC/arch/arm64/configs/vendor/holi_GKI.config" \
-  "$KERNEL_SRC/arch/arm64/configs/vendor/holi_QGKI.config" >/dev/null
-sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"$LOCALVERSION_SUFFIX\"/; s/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/" "$OUT_DIR/.config"
-grep -q '^CONFIG_LOCALVERSION=' "$OUT_DIR/.config" || echo "CONFIG_LOCALVERSION=\"$LOCALVERSION_SUFFIX\"" >> "$OUT_DIR/.config"
-# LOCALVERSION_AUTO defaults to y and would append -g<tree-commit>;
-# the merged fragments do not mention it, so disable explicitly.
-grep -q 'CONFIG_LOCALVERSION_AUTO' "$OUT_DIR/.config" || echo "# CONFIG_LOCALVERSION_AUTO is not set" >> "$OUT_DIR/.config"
+cp "$REPO_ROOT/devices/honor-x9a/honor-x9a-5.4.274-qgki-config" "$OUT_DIR/.config"
+sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"$LOCALVERSION_SUFFIX\"/; s/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/; s/^CONFIG_MODULE_SIG_ALL=y/# CONFIG_MODULE_SIG_ALL is not set/; s|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY=\"certs/signing_key.pem\"|" "$OUT_DIR/.config"
 kbuild olddefconfig >/dev/null
 kbuild syncconfig >/dev/null
 cp "$OUT_DIR/.config" "$WORKDIR/honor-x9a-effective-config"

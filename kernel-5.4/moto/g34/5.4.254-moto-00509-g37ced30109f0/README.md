@@ -15,11 +15,13 @@ evidence record: [`../README.md`](../README.md) and
 
 ## Evidence status
 
-- No direct CRC evidence from this exact 00509 kernel yet.
-- The nearby 00513 build's `boot.img` kernel `__kcrctab` matches this
-  build's 62 CRCs 62/62 (see
-  [`../5.4.254-moto-00513-g0ce9abe20871/`](../5.4.254-moto-00513-g0ce9abe20871/README.md));
-  same SUBLEVEL and config series make identical CRCs very likely,
-  but the 00509 device itself still stands on real-device loading.
-- Config is borrowed from the 274 device dump (no 254 dump exists),
-  cross-checked against 254 config fragments; see `../README.md`.
+- Direct CRC evidence since 2026-12-21: Sit supplied this variant's
+  `boot.img`; its kernel `__kcrctab` (13,350 entries, module_layout
+  `0xfe3c41cc`) matches this build's 62 CRCs **62/62**, upgrading the
+  earlier inference from the sibling 00513 build to direct proof.
+  Evidence: `devices/moto-g34/fogos-5.4.254-moto-00509-g37ced30109f0-config`
+  (IKCONFIG, 6,655 lines) and
+  `devices/moto-g34/moto-g34-5.4.254-moto-00509-Module.symvers`.
+- The 00509 and 00513 symvers tables are identical in symbols, CRCs
+  and export types.
+- Real-device loading is still unverified.

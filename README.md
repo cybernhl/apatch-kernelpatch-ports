@@ -15,8 +15,9 @@
 | Google Pixel 3 (`blueline`, SDM845) | `4.9.185-g15c0389f9d0d-ab6076840` | [`kernel-4.9/pixel3-4.9.185/`](kernel-4.9/pixel3-4.9.185/README.md) | `build-pixel3` | Official `QQ1A.200205.002` factory kernel `__kcrctab`: **57/57 match**, `module_layout 0xc17c1c8f` | Pending |
 | Moto G34 5G (`fogos`, SM6375/holi) | `5.4.274-moto-00501-g81277149b75b` | [`kernel-5.4/moto/g34/5.4.274-moto-00501-g81277149b75b/`](kernel-5.4/moto/g34/5.4.274-moto-00501-g81277149b75b/README.md) | `build-moto-g34` (matrix `5.4.274-moto-00501`) | Device `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`) | `5.4.254-moto-00513-g0ce9abe20871` | [`kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/`](kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00513`) | `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
-| Moto G34 5G (`fogos`) | `5.4.254-moto-00509-g37ced30109f0` | [`kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/`](kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00509`) | No direct evidence from this exact build; CRCs proven against the nearby 00513 build (62/62) and inferred identical (same SUBLEVEL/config series) | Pending |
-| HONOR X9a 5G (`RMO-NX1`, SM6375/holi) | `5.4.274-qgki-g6bced53b6b8b` | [`kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/`](kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md) | `build-honor-x9a` | **Unproven**: HONOR source unpublished, no device config dump; substitute holi tree + QGKI merge config, `module_layout 0xfe3c41cc` from genksyms only | Pending |
+| Moto G34 5G (`fogos`) | `5.4.254-moto-00509-g37ced30109f0` | [`kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/`](kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00509`) | Device `boot.img` kernel `__kcrctab`: **62/62 match** (direct proof since 2026-12-21; previously inferred from 00513), `module_layout 0xfe3c41cc` | Pending |
+| Moto G34 5G (`fogos`) | `5.4.249-moto-00499-gf626da1d0f69` | [`kernel-5.4/moto/g34/5.4.249-moto-00499-gf626da1d0f69/`](kernel-5.4/moto/g34/5.4.249-moto-00499-gf626da1d0f69/README.md) | `build-moto-g34` (matrix `5.4.249-moto-00499`) | Device `boot.img` IKCONFIG + `__kcrctab` (13,347 CRCs); trial build `__versions` 66/66 match, `module_layout 0xfe3c41cc` | Pending |
+| HONOR X9a 5G (`RMO-NX1`, SM6375/holi) | `5.4.274-qgki-g6bced53b6b8b` | [`kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/`](kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md) | `build-honor-x9a` | **Unproven**: HONOR source unpublished; substitute holi tree + real device config dump (2026-12-21), `module_layout 0x38282f57` from genksyms; device `MODULE_SIG_FORCE=y` may reject unsigned modules | Pending |
 | Sony Xperia 5 III (`SOG05`, pdx214, SM8350/lahaina) | `5.4.210-qgki-g55a0c74ba38a` | [`kernel-5.4/sony/xperia-5-iii/5.4.210-qgki-g55a0c74ba38a/`](kernel-5.4/sony/xperia-5-iii/5.4.210-qgki-g55a0c74ba38a/README.md) | `build-sony` (matrix `xperia-5-iii`) | **Unproven**: stock commit unpublished, no device config dump; Sony official 5.4.210 lahaina tree + QGKI merge config, `module_layout 0x7f3c5d5e` from genksyms only | Pending |
 | Sony Xperia 10 V (`SO-52D`, pdx235, SM6375/holi) | `5.4.295-qgki-g1da550e1d37c` | [`kernel-5.4/sony/xperia-10-v/5.4.295-qgki-g1da550e1d37c/`](kernel-5.4/sony/xperia-10-v/5.4.295-qgki-g1da550e1d37c/README.md) | `build-sony` (matrix `xperia-10-v`) | **Unproven**: stock commit unpublished, no device config dump; LineageOS Sony SM6375 5.4.295 tree + QGKI merge config, `module_layout 0x44da611c` from genksyms only | Pending |
 | HUAWEI P50 Pro (`JAD-AL80`, SM8350/lahaina) | `5.4.86-qgki-g25655b54fb05-dirty` | [`kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/`](kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/README.md) | `build-huawei-p50-pro` | **Unproven**: HUAWEI source unpublished, no device config dump; OnePlusOSS SM8350 5.4.86 lahaina tree + QGKI merge config, `module_layout 0x9b28d0d7` from genksyms only | Pending |
@@ -26,7 +27,7 @@
 
 Notes on the two 5.4.254 builds: `00509` and `00513` are different
 vendor builds of the same 5.4.254 base. Their symbol CRCs are
-identical (proven against the 00513 `boot.img` kernel), but
+identical (proven against both `boot.img` kernels since 2026-12-21), but
 kernelrelease — and therefore module vermagic — differs, so the two
 `.ko` files are **not interchangeable**: each variant directory holds
 its own prebuilt `.ko` named with the moto build number.
@@ -39,9 +40,9 @@ every target from source regardless.
 HONOR X9a is planned as two targets: the 7.1.0.227 firmware kernel
 `5.4.233-qgki-g6a3d793a5c92` and the 7.1.0.337 device kernel
 `5.4.274-qgki-g6bced53b6b8b` (the row above; its prebuilt `.ko` and CI job
-already exist, CRCs still unproven). Device data for the 7.1.0.337 build
-is still to be provided, and neither HONOR target is being worked on until
-then — no 5.4.233 build exists yet.
+already exist, CRCs still unproven). Device config for the 7.1.0.337 build was
+provided 2026-12-21 and is now the build input (CRCs still unproven);
+no 5.4.233 build exists yet.
 
 ## Directory structure
 
@@ -183,8 +184,8 @@ from a substitute source tree:
 2. Compare every `__versions` entry of the built `.ko` against that
    table and record covered/matching counts in the target README.
    Results so far: Pixel 3 57/57, Moto G34 00501 62/62, Moto G34
-   00513 62/62 (and 00509 by same-series inference, labelled as
-   such). No CRC override is needed or applied anywhere, and the
+   00513 62/62, 00509 62/62 (direct boot.img proof since
+   2026-12-21), 00499 trial build 66/66. No CRC override is needed or applied anywhere, and the
    `.ko` binary is never patched after building.
 3. Where no `boot.img` is available, the union of `__versions`
    across all stock vendor modules is the fallback; symbols no stock
@@ -232,15 +233,15 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
   `QQ1A.200205.002` factory kernel, `vermagic.txt`, and the complete
   factory-kernel `Module.symvers` (10,870 CRCs).
 - **Motorola Moto G34 5G**: [`devices/moto-g34/`](devices/moto-g34/) —
-  dumped `fogos-5.4.274-config` (also used for the 5.4.254 variants,
-  which have no dump of their own; cross-checked against 254 config
-  fragments, see the G34 README), `vermagic.txt` for all three
-  variants, and complete `Module.symvers` tables for the 00501 and
-  00513 `boot.img` kernels (00509 has no direct table).
+  dumped `fogos-5.4.274-config`, IKCONFIGs extracted from the 00509
+  and 00499 `boot.img` kernels, `vermagic.txt` for all four variants,
+  and complete `Module.symvers` tables for the 00501, 00513, 00509
+  and 00499 `boot.img` kernels.
 - **HONOR X9a 5G**: [`devices/honor-x9a/`](devices/honor-x9a/) —
-  substitute QGKI-merge config (not a device dump), `vermagic.txt`,
-  and reconstructed `Module.symvers`; CRCs unproven against the real
-  HONOR kernel.
+  real device `/proc/config.gz` dump (7.1.0.337, supplied
+  2026-12-21), `vermagic.txt`, and reconstructed `Module.symvers`
+  from substitute tree + device config; CRCs still unproven against
+  the real HONOR kernel.
 - **Sony Xperia 5 III / 10 V**: [`devices/sony-xperia-5-iii/`](devices/sony-xperia-5-iii/)
   and [`devices/sony-xperia-10-v/`](devices/sony-xperia-10-v/) —
   substitute QGKI-merge configs (not device dumps), `vermagic.txt`,

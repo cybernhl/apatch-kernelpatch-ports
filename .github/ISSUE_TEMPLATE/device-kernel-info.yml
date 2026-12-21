@@ -5,7 +5,6 @@ description: >-
   or verified. Any device and any system version is welcome — a newer build
   becomes a new target. No root required.
 title: "[device-info] "
-labels: ["device-info"]
 body:
   - type: markdown
     attributes:
@@ -117,10 +116,14 @@ body:
     attributes:
       label: Attachments
       description: >-
-        Drag the files here: device-info.txt (required),
-        device-config.gz or device-config.txt (very important), and
-        device-modules.zip with 1-2 stock .ko files inside (optional).
-        Note any step that failed and its error message.
+        You MUST drag the actual files into this field: device-info.txt
+        (required), device-config.gz or device-config.txt (very
+        important), and device-modules.zip with 1-2 stock .ko files
+        inside (optional). Typing text here is not a substitute for
+        attaching the files: if no files are attached, the automated
+        check will label this issue incomplete and comment asking you
+        to add the missing files. Note any step that failed and its
+        error message.
       placeholder: "Drag device-info.txt, device-config.gz and device-modules.zip here…"
     validations:
       required: true

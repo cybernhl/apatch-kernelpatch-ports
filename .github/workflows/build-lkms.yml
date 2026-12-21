@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [ '5.4.274-moto-00501', '5.4.254-moto-00509', '5.4.254-moto-00513' ]
+        target: [ '5.4.274-moto-00501', '5.4.254-moto-00509', '5.4.254-moto-00513', '5.4.249-moto-00499' ]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
