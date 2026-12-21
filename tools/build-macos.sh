@@ -297,13 +297,45 @@ else
   say "host fix: file2alias.c already patched or absent"
 fi
 
-# 6c. extract-cert / selinux host tools: not needed for an LKM.
-# CONFIG_MODULE_SIG etc. come from the device config; disabling the
-# host tools is done by not building them — modules_prepare and
-# M= builds do not require extract-cert. If your tree still tries,
-# set CONFIG_MODULE_SIG=n in a *copy* of the config (CRC types are
-# unaffected) or install openssl via brew and add its include/lib
-# to HOSTCFLAGS/HOSTLDFLAGS.
+# 6b2. file2alias.c TEE entry stub: Android LKM builds need no TEE
+# MODULE_ALIAS generation; wrap do_tee_entry in #if 0 and provide a
+# stub returning 0 (devtable entry stays, alias generation skipped).
+# Separate marker so trees patched by an older script still get it.
+if [ -f "$F2A" ] && ! grep -q 'MACOS_HOST_FIX_TEE' "$F2A"; then
+  if grep -q 'do_tee_entry' "$F2A"; then
+    [ -f "$F2A.orig-macos" ] || cp "$F2A" "$F2A.orig-macos"
+    perl -0777 -i -pe 's{(/\* Looks like: tee:uuid \*/\nstatic int do_tee_entry.*?^\}\n)}{#if 0 /* MACOS_HOST_FIX_TEE: stubbed, Android LKM needs no TEE alias */\n$1#endif\nstatic int do_tee_entry(const char *filename, void *symval, char *alias)\n{\n\t(void)filename; (void)symval; (void)alias;\n\treturn 0;\n}\n}ms' "$F2A"
+    if grep -q 'MACOS_HOST_FIX_TEE' "$F2A"; then
+      say "host fix: stubbed do_tee_entry in $F2A"
+    else
+      warn "host fix: do_tee_entry pattern not matched in $F2A; left unchanged"
+    fi
+  else
+    say "host fix: no do_tee_entry in file2alias.c; TEE stub skipped"
+  fi
+else
+  say "host fix: TEE stub already applied or file2alias.c absent"
+fi
+
+# 6c. scripts/Makefile: comment out host tools an LKM build does not
+# need (sortextable / extract-cert / insert-sys-cert). Their
+# HOSTCFLAGS/HOSTLDLIBS lines are harmless left in place. Necessary
+# tools (modpost lives in scripts/mod/Makefile, genksyms, kallsyms)
+# are not touched. Note: --mode=descend vmlinux link may want
+# sortextable/extract-cert back; restore from the .orig-macos backup
+# or uncomment if the link step asks for them.
+SMK="$KERNEL_SRC/scripts/Makefile"
+if [ -f "$SMK" ] && ! grep -q 'MACOS_HOST_FIX disabled' "$SMK"; then
+  if grep -Eq '^hostprogs-\$\(CONFIG_[A-Z_]+\)[[:space:]]*\+=[[:space:]]*(sortextable|extract-cert|insert-sys-cert)[[:space:]]*$' "$SMK"; then
+    cp "$SMK" "$SMK.orig-macos"
+    perl -i -pe 's{^(hostprogs-\$\(CONFIG_[A-Z_]+\)\s*\+=\s*(?:sortextable|extract-cert|insert-sys-cert)\s*)$}{# MACOS_HOST_FIX disabled (LKM build does not need it): $1}' "$SMK"
+    say "host fix: commented sortextable/extract-cert/insert-sys-cert in $SMK (backup: $SMK.orig-macos)"
+  else
+    say "host fix: no sortextable/extract-cert hostprogs lines in $SMK; skipped"
+  fi
+else
+  say "host fix: scripts/Makefile already patched or absent"
+fi
 
 # ---------- 7. configure + build ----------
 cp "$CONFIG" "$OUT_DIR/.config"

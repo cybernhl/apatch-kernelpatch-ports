@@ -42,7 +42,9 @@ Darwin AOSP Clang download (`clang-r383902b` from the
 pin is `r383902b1` and the Darwin tree has no `b1`, so the script
 prints the compiler version for you to confirm — or set
 `CLANG_DIR` to an existing toolchain), the `<elf.h>` shim,
-idempotent `file2alias.c` `uuid_t` fix, and post-build
+idempotent `file2alias.c` `uuid_t` fix and TEE-entry stub,
+commenting out unneeded `sortextable`/`extract-cert`/
+`insert-sys-cert` host tools in `scripts/Makefile`, and post-build
 vermagic/CRC/CFI summary. It never uses `sudo` and never strips
 `.BTF`.
 
@@ -139,12 +141,22 @@ Darwin:
 1. Provide a GNU `<elf.h>` in a private include directory, e.g.
    `/tmp/dfbuild/hostinc/elf.h`, and pass it via
    `HOSTCFLAGS="-I/tmp/dfbuild/hostinc"`.
-2. Patch `scripts/mod/file2alias.c` to avoid the macOS `uuid_t`
-   naming conflict, and stub out TEE-related entries that Android
-   modules do not use.
-3. Disable host tools the LKM build does not need — `extract-cert`
-   and the SELinux host utilities — instead of installing their
-   OpenSSL/library dependencies.
+2. Patch `scripts/mod/file2alias.c`: rename the kernel `uuid_t`
+   (via an injected `#define uuid_t kernel_uuid_t`) to avoid the
+   macOS `<unistd.h>` / `<uuid/uuid.h>` naming conflict, and stub
+   out the TEE entry (`do_tee_entry` wrapped in `#if 0` plus a stub
+   returning 0) that Android modules do not use.
+3. Comment out host tools the LKM build does not need in
+   `scripts/Makefile` — the `hostprogs-... += sortextable`,
+   `+= extract-cert`, and `+= insert-sys-cert` lines — instead of
+   installing their OpenSSL/library dependencies. Necessary tools
+   (`modpost` in `scripts/mod/Makefile`, `genksyms`, `kallsyms`)
+   are not touched. Note `--mode=descend` vmlinux linking may want
+   `sortextable`/`extract-cert` back; restore from the
+   `scripts/Makefile.orig-macos` backup if the link step asks.
+
+`tools/build-macos.sh` applies all of these automatically and
+idempotently (marker comments, `.orig-macos` backups).
 
 Keep these as local host-only patches; they must not change target
 code generation, config, or CRCs.
