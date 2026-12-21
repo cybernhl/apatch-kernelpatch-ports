@@ -163,6 +163,11 @@ memory-heavy final ThinLTO `vmlinux` link) and reconstruct
 the module carries real symbol CRCs. The full `kpm/` object set is
 built — nothing is pruned.
 
+Building on macOS needs extra host-tool fixes (Kbuild's `modpost`
+and friends assume a Linux host); see
+[docs/build-macos.md](docs/build-macos.md) — note it is not yet
+verified on a real Mac.
+
 Porting rule learned across targets: a verified port to another
 kernel version is a reference approach, not a set of names to match.
 4.9 / 5.4 internals differ, so each change is re-derived against the

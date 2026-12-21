@@ -1,0 +1,344 @@
+#!/usr/bin/env bash
+# tools/build-macos.sh — build a KernelPatch .ko on macOS, with the
+# known macOS/Kbuild pitfalls auto-detected and worked around.
+#
+# NOT verified on a real Mac yet (maintainer host is Linux). The
+# detection logic is exercised with --dry-run; the build path follows
+# docs/build-macos.md. Reports/corrections from a real macOS build
+# are welcome.
+#
+# Usage:
+#   tools/build-macos.sh --dry-run                 # detect only
+#   tools/build-macos.sh --yes                     # auto brew install
+#   TARGET=moto-g34-00501 KERNEL_SRC=~/kernel-msm \
+#     CONFIG=devices/moto-g34/fogos-5.4.274-config \
+#     SYMVERS=devices/moto-g34/moto-g34-5.4.274-Module.symvers \
+#     LKM_SRC=~/KernelPatch/kernel tools/build-macos.sh
+#
+# Env: TARGET (label only), KERNEL_SRC, CONFIG, SYMVERS, LKM_SRC,
+#      CLANG_DIR (existing toolchain; skips download), CLANG_REV
+#      (default r383902b), OUT_DIR, WORKDIR, JOBS, LOCALVERSION.
+# Flags: --dry-run, --yes, --mode descend|symvers (default symvers),
+#        --help.
+#
+# Safety: never sudo, never strips .BTF, dry-run changes nothing.
+set -euo pipefail
+
+DRY_RUN=0; ASSUME_YES=0; MODE=symvers
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --yes) ASSUME_YES=1 ;;
+    --mode) echo "--mode needs descend|symvers as --mode=..." >&2; exit 2 ;;
+    --mode=*) MODE=${arg#--mode=} ;;
+    --help|-h) sed -n '2,30p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $arg (try --help)" >&2; exit 2 ;;
+  esac
+done
+case "$MODE" in descend|symvers) ;; *) echo "bad --mode=$MODE" >&2; exit 2 ;; esac
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf 'WARN: %s\n' "$*" >&2; }
+die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ---------- 1. platform detection ----------
+OS=$(uname -s); ARCH=$(uname -m)
+say "host: $OS $ARCH"
+if [ "$OS" != Darwin ]; then
+  say "This script is for macOS. On Linux use the per-target build.sh"
+  say "(e.g. kernel-5.4/moto/g34/apatch/build.sh) — no host fixes needed."
+  [ "$DRY_RUN" = 1 ] && { say "dry-run: detection stopped (not macOS)."; exit 0; }
+  exit 1
+fi
+case "$ARCH" in arm64|x86_64) ;; *) warn "untested arch: $ARCH" ;; esac
+
+# ---------- 2. Homebrew + GNU tools ----------
+BREW=""
+if command -v brew >/dev/null 2>&1; then BREW=$(command -v brew);
+elif [ -x /opt/homebrew/bin/brew ]; then BREW=/opt/homebrew/bin/brew;
+elif [ -x /usr/local/bin/brew ]; then BREW=/usr/local/bin/brew; fi
+[ -n "$BREW" ] && say "brew: $BREW ($("$BREW" --prefix))" || warn "Homebrew not found: https://brew.sh"
+
+# Put brew GNU tools first so they win over BSD userland.
+if [ -n "$BREW" ]; then
+  BP=$("$BREW" --prefix)
+  for d in "$BP/opt/bison/bin" "$BP/opt/flex/bin" "$BP/opt/gnu-sed/libexec/gnubin" \
+           "$BP/opt/gnu-make/libexec/gnubin" "$BP/bin"; do
+    [ -d "$d" ] && PATH="$d:$PATH"
+  done
+  export PATH
+fi
+
+# tool -> brew formula
+check_tool() { # name formula version-cmd...
+  local name=$1 formula=$2; shift 2
+  if command -v "$name" >/dev/null 2>&1; then
+    say "ok: $name -> $(command -v "$name") ($("$@" 2>/dev/null | head -1))"
+    return 0
+  fi
+  say "missing: $name (brew formula: $formula)"
+  MISSING+=("$formula")
+  return 1
+}
+MISSING=()
+# GNU make: gmake, or make that identifies as GNU
+if command -v gmake >/dev/null 2>&1; then MAKE=gmake; say "ok: GNU make -> $(command -v gmake)"
+elif make --version 2>/dev/null | head -1 | grep -qi 'GNU Make'; then MAKE=make; say "ok: GNU make -> $(command -v make)"
+else MAKE=""; say "missing: GNU make (brew formula: gnu-make)"; MISSING+=(gnu-make); fi
+# GNU sed likewise
+if command -v gsed >/dev/null 2>&1; then say "ok: GNU sed -> $(command -v gsed)"
+elif sed --version 2>/dev/null | head -1 | grep -qi 'GNU sed'; then say "ok: GNU sed -> $(command -v sed)"
+else say "missing: GNU sed (brew formula: gnu-sed)"; MISSING+=(gnu-sed); fi
+check_tool dtc dtc dtc --version || true
+check_tool bc bc bc --version || true
+check_tool flex flex flex --version || true
+if check_tool bison bison bison --version; then
+  BV=$(bison --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
+  case "$BV" in 3.*|[4-9].*) say "ok: bison $BV >= 3" ;;
+    *) warn "bison $BV too old (kernel needs >= 3; stock macOS ships 2.3)"; MISSING+=(bison) ;; esac
+fi
+
+if [ "${#MISSING[@]}" -gt 0 ]; then
+  # de-duplicate
+  MISSING=($(printf '%s\n' "${MISSING[@]}" | sort -u))
+  say "missing brew formulae: ${MISSING[*]}"
+  if [ "$DRY_RUN" = 1 ]; then say "dry-run: would run: brew install ${MISSING[*]}"
+  elif [ -z "$BREW" ]; then die "install Homebrew first, then: brew install ${MISSING[*]}"
+  elif [ "$ASSUME_YES" = 1 ]; then "$BREW" install "${MISSING[@]}"
+  else
+    printf 'Install with brew now? [y/N] '; read -r ans
+    case "$ans" in y|Y|yes) "$BREW" install "${MISSING[@]}" ;;
+      *) die "install manually: brew install ${MISSING[*]}" ;; esac
+  fi
+  # re-exec so PATH/tool detection sees the new tools
+  [ "$DRY_RUN" = 0 ] && exec "$0" "$@"
+fi
+[ -n "${MAKE:-}" ] || MAKE=make
+
+# ---------- 3. case-sensitive filesystem check ----------
+WORKDIR=${WORKDIR:-"$PWD/.macos-build"}
+check_case() {
+  local dir=$1
+  mkdir -p "$dir"
+  rm -f "$dir/.CaseTest" "$dir/.casetest"
+  : > "$dir/.CaseTest"
+  if [ -e "$dir/.casetest" ]; then
+    warn "$dir is case-INSENSITIVE — kernel trees can break (paths differing only by case)."
+    warn "Use a case-sensitive volume, e.g.:"
+    warn "  hdiutil create -size 30g -fs 'Case-sensitive APFS' -volname kernel ~/kernel.sparseimage"
+    warn "  hdiutil attach ~/kernel.sparseimage   # then put KERNEL_SRC/OUT_DIR under /Volumes/kernel"
+    rm -f "$dir/.CaseTest"; return 1
+  fi
+  rm -f "$dir/.CaseTest"; say "ok: $dir is case-sensitive"; return 0
+}
+if [ "$DRY_RUN" = 1 ]; then
+  TMPD=$(mktemp -d); check_case "$TMPD" || true; rm -rf "$TMPD"
+else
+  check_case "$WORKDIR" || warn "continuing anyway; expect possible missing-file errors"
+fi
+
+# ---------- 4. clang toolchain ----------
+CLANG_REV=${CLANG_REV:-r383902b}
+# Verified 2026-12-21: darwin-x86 prebuilts carry clang-r383902b on
+# android11-release (HTTP 200). Note: Linux device builds pin
+# r383902b1; the Darwin tree has no b1 — verify the version string
+# below and treat any mismatch as a CFI risk.
+CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/darwin-x86/+archive/refs/heads/android11-release/clang-${CLANG_REV}.tar.gz"
+if [ -n "${CLANG_DIR:-}" ]; then
+  say "clang: using CLANG_DIR=$CLANG_DIR"
+elif [ "$DRY_RUN" = 1 ]; then
+  say "dry-run: would download $CLANG_URL"
+  say "         (or set CLANG_DIR to an existing AOSP Darwin clang)"
+  CLANG_DIR="$WORKDIR/clang-$CLANG_REV"
+else
+  CLANG_DIR="$WORKDIR/clang-$CLANG_REV"
+  if [ ! -x "$CLANG_DIR/bin/clang" ]; then
+    say "downloading Darwin clang $CLANG_REV ..."
+    mkdir -p "$CLANG_DIR"
+    curl -fL "$CLANG_URL" | tar -xz -C "$CLANG_DIR"
+  fi
+fi
+if [ -x "${CLANG_DIR:-}/bin/clang" ]; then
+  say "clang version: $("$CLANG_DIR/bin/clang" --version | head -1)"
+  warn "confirm this matches the device kernel compiler (Moto G34: r383902b1 / 11.0.2); CFI hashes are compiler-bound"
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+  say "dry-run complete: no changes made."
+  say "build inputs needed: KERNEL_SRC CONFIG SYMVERS LKM_SRC (env or edit defaults)"
+  exit 0
+fi
+
+# ---------- 5. build inputs ----------
+: "${KERNEL_SRC:?set KERNEL_SRC to the kernel tree}"
+: "${CONFIG:?set CONFIG to the device config (devices/<dev>/...)}"
+: "${LKM_SRC:?set LKM_SRC to the KernelPatch LKM source dir}"
+[ "$MODE" = symvers ] && : "${SYMVERS:?--mode=symvers needs SYMVERS (devices/<dev>/...Module.symvers)}"
+OUT_DIR=${OUT_DIR:-"$WORKDIR/out"}
+JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}
+mkdir -p "$OUT_DIR" "$WORKDIR/hostinc"
+
+# ---------- 6. host fixes (idempotent) ----------
+# 6a. minimal GNU <elf.h> for scripts/mod (types/constants modpost
+# and file2alias use; full glibc elf.h is not needed).
+if [ ! -f "$WORKDIR/hostinc/elf.h" ]; then
+  cat > "$WORKDIR/hostinc/elf.h" <<'EOF'
+/* Minimal GNU-style <elf.h> shim for building kernel host tools
+ * (scripts/mod) on macOS, which ships no <elf.h>. Only the types
+ * and constants those tools use. Public-domain-style definitions
+ * from the ELF specification. */
+#ifndef _MACOS_HOST_ELF_H
+#define _MACOS_HOST_ELF_H
+#include <stdint.h>
+typedef uint16_t Elf64_Half; typedef uint32_t Elf64_Word;
+typedef int32_t  Elf64_Sword; typedef uint64_t Elf64_Xword;
+typedef int64_t  Elf64_Sxword; typedef uint64_t Elf64_Addr;
+typedef uint64_t Elf64_Off; typedef uint16_t Elf64_Section;
+typedef uint16_t Elf64_Versym;
+typedef uint16_t Elf32_Half; typedef uint32_t Elf32_Word;
+typedef int32_t  Elf32_Sword; typedef uint32_t Elf32_Addr;
+typedef uint32_t Elf32_Off; typedef uint16_t Elf32_Section;
+typedef uint16_t Elf32_Versym;
+#define EI_NIDENT 16
+#define ELFMAG0 0x7f
+#define ELFMAG1 'E'
+#define ELFMAG2 'L'
+#define ELFMAG3 'F'
+#define ELFCLASSNONE 0
+#define ELFCLASS32 1
+#define ELFCLASS64 2
+#define ELFDATA2LSB 1
+#define ELFDATA2MSB 2
+#define EV_CURRENT 1
+#define ET_NONE 0
+#define ET_REL 1
+#define ET_EXEC 2
+#define ET_DYN 3
+#define EM_NONE 0
+#define EM_AARCH64 183
+#define SHT_NULL 0
+#define SHT_PROGBITS 1
+#define SHT_SYMTAB 2
+#define SHT_STRTAB 3
+#define SHT_RELA 4
+#define SHT_NOBITS 8
+#define SHT_REL 9
+#define SHT_DYNSYM 11
+#define SHF_WRITE 0x1
+#define SHF_ALLOC 0x2
+#define SHF_EXECINSTR 0x4
+#define STB_LOCAL 0
+#define STB_GLOBAL 1
+#define STB_WEAK 2
+#define STT_NOTYPE 0
+#define STT_OBJECT 1
+#define STT_FUNC 2
+#define STT_SECTION 3
+#define STT_FILE 4
+#define STT_COMMON 5
+#define STT_GNU_IFUNC 10
+#define ELF64_ST_BIND(i) ((i) >> 4)
+#define ELF64_ST_TYPE(i) ((i) & 0xf)
+#define ELF64_ST_INFO(b,t) (((b) << 4) + ((t) & 0xf))
+#define ELF32_ST_BIND(i) ((i) >> 4)
+#define ELF32_ST_TYPE(i) ((i) & 0xf)
+#define ELF32_ST_INFO(b,t) (((b) << 4) + ((t) & 0xf))
+#define ELF64_R_SYM(i) ((i) >> 32)
+#define ELF64_R_TYPE(i) ((i) & 0xffffffff)
+#define ELF32_R_SYM(i) ((i) >> 8)
+#define ELF32_R_TYPE(i) ((i) & 0xff)
+typedef struct { unsigned char e_ident[EI_NIDENT]; Elf64_Half e_type;
+  Elf64_Half e_machine; Elf64_Word e_version; Elf64_Addr e_entry;
+  Elf64_Off e_phoff; Elf64_Off e_shoff; Elf64_Word e_flags;
+  Elf64_Half e_ehsize; Elf64_Half e_phentsize; Elf64_Half e_phnum;
+  Elf64_Half e_shentsize; Elf64_Half e_shnum; Elf64_Half e_shstrndx; } Elf64_Ehdr;
+typedef struct { Elf64_Word sh_name; Elf64_Word sh_type;
+  Elf64_Xword sh_flags; Elf64_Addr sh_addr; Elf64_Off sh_offset;
+  Elf64_Xword sh_size; Elf64_Word sh_link; Elf64_Word sh_info;
+  Elf64_Xword sh_addralign; Elf64_Xword sh_entsize; } Elf64_Shdr;
+typedef struct { Elf64_Word st_name; unsigned char st_info;
+  unsigned char st_other; Elf64_Section st_shndx; Elf64_Addr st_value;
+  Elf64_Xword st_size; } Elf64_Sym;
+typedef struct { Elf64_Addr r_offset; Elf64_Xword r_info;
+  Elf64_Sxword r_addend; } Elf64_Rela;
+typedef struct { Elf64_Addr r_offset; Elf64_Xword r_info; } Elf64_Rel;
+typedef struct { unsigned char e_ident[EI_NIDENT]; Elf32_Half e_type;
+  Elf32_Half e_machine; Elf32_Word e_version; Elf32_Addr e_entry;
+  Elf32_Off e_phoff; Elf32_Off e_shoff; Elf32_Word e_flags;
+  Elf32_Half e_ehsize; Elf32_Half e_phentsize; Elf32_Half e_phnum;
+  Elf32_Half e_shentsize; Elf32_Half e_shnum; Elf32_Half e_shstrndx; } Elf32_Ehdr;
+typedef struct { Elf32_Word sh_name; Elf32_Word sh_type;
+  Elf32_Word sh_flags; Elf32_Addr sh_addr; Elf32_Off sh_offset;
+  Elf32_Word sh_size; Elf32_Word sh_link; Elf32_Word sh_info;
+  Elf32_Word sh_addralign; Elf32_Word sh_entsize; } Elf32_Shdr;
+typedef struct { Elf32_Word st_name; Elf32_Addr st_value;
+  Elf32_Word st_size; unsigned char st_info; unsigned char st_other;
+  Elf32_Section st_shndx; } Elf32_Sym;
+typedef struct { Elf32_Addr r_offset; Elf32_Word r_info;
+  Elf32_Sword r_addend; } Elf32_Rela;
+typedef struct { Elf32_Addr r_offset; Elf32_Word r_info; } Elf32_Rel;
+#endif
+EOF
+  say "host fix: wrote $WORKDIR/hostinc/elf.h"
+fi
+
+# 6b. file2alias.c uuid_t conflict: rename the kernel struct use via
+# a guarded define injected at top, only once (idempotent marker).
+F2A="$KERNEL_SRC/scripts/mod/file2alias.c"
+if [ -f "$F2A" ] && ! grep -q 'MACOS_HOST_FIX' "$F2A"; then
+  cp "$F2A" "$F2A.orig-macos"
+  { echo '/* MACOS_HOST_FIX: avoid macOS <uuid/uuid.h> uuid_t clash */'
+    echo '#define uuid_t kernel_uuid_t'
+    cat "$F2A.orig-macos"
+    echo '#undef uuid_t'
+  } > "$F2A.tmp" && mv "$F2A.tmp" "$F2A"
+  say "host fix: patched $F2A (backup: $F2A.orig-macos)"
+else
+  say "host fix: file2alias.c already patched or absent"
+fi
+
+# 6c. extract-cert / selinux host tools: not needed for an LKM.
+# CONFIG_MODULE_SIG etc. come from the device config; disabling the
+# host tools is done by not building them — modules_prepare and
+# M= builds do not require extract-cert. If your tree still tries,
+# set CONFIG_MODULE_SIG=n in a *copy* of the config (CRC types are
+# unaffected) or install openssl via brew and add its include/lib
+# to HOSTCFLAGS/HOSTLDFLAGS.
+
+# ---------- 7. configure + build ----------
+cp "$CONFIG" "$OUT_DIR/.config"
+MAKE_ARGS=(-C "$KERNEL_SRC" O="$OUT_DIR" ARCH=arm64
+  CC="$CLANG_DIR/bin/clang" CLANG_TRIPLE=aarch64-linux-gnu-
+  CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1
+  HOSTCFLAGS="-I$WORKDIR/hostinc" -j"$JOBS")
+[ -n "${LOCALVERSION:-}" ] && MAKE_ARGS+=(LOCALVERSION="$LOCALVERSION")
+
+"$MAKE" "${MAKE_ARGS[@]}" olddefconfig
+"$MAKE" "${MAKE_ARGS[@]}" modules_prepare
+
+if [ "$MODE" = symvers ]; then
+  # CRC authority = device/boot Module.symvers; modpost reads it.
+  cp "$SYMVERS" "$OUT_DIR/Module.symvers"
+  say "mode=symvers: using $SYMVERS as CRC authority"
+else
+  # descend built-ins so genksyms produces CRCs from this tree.
+  say "mode=descend: building built-in objects for genksyms CRCs (slow)"
+  "$MAKE" "${MAKE_ARGS[@]}" vmlinux || \
+    warn "vmlinux link failed; continuing if Module.symvers was produced"
+fi
+
+"$MAKE" "${MAKE_ARGS[@]}" M="$LKM_SRC" modules
+
+# ---------- 8. verify ----------
+KO=$(find "$LKM_SRC" -maxdepth 2 -name '*.ko' | head -1)
+[ -n "$KO" ] || die "no .ko produced under $LKM_SRC"
+READELF="$CLANG_DIR/bin/llvm-readelf"; NM="$CLANG_DIR/bin/llvm-nm"
+say "== result: $KO ($(stat -f%z "$KO" 2>/dev/null || stat -c%s "$KO") bytes)"
+"$READELF" -p .modinfo "$KO" 2>/dev/null | grep -E 'vermagic|version=' || true
+say "__versions entries: $("$READELF" -S "$KO" 2>/dev/null | grep -c __versions || true) section present"
+if "$NM" "$KO" 2>/dev/null | grep -q ' __cfi_check$'; then
+  say "CFI: __cfi_check defined, .cfi_jt symbols: $("$NM" "$KO" | grep -c '\.cfi_jt' || true)"
+else
+  warn "CFI: __cfi_check NOT found — check CONFIG_CFI_CLANG in config"
+fi
+say "done. Do not strip .BTF (CI artifacts are unstripped)."
