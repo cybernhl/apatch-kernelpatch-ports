@@ -1,0 +1,371 @@
+diff --git a/lkm/supercall/sucompat_hook.c b/lkm/supercall/sucompat_hook.c
+index 1be66ae..961ccae 100644
+--- a/lkm/supercall/sucompat_hook.c
++++ b/lkm/supercall/sucompat_hook.c
+@@ -105,14 +105,36 @@ static const char *kp_get_supercmd_sctx(const struct pt_regs *regs)
+ 	return NULL;
+ }
+ 
+-/* Grant root and repoint the execve to apd (su only, if installed) or sh.
+- * @su_exec: true when the intercepted binary is an actual su invocation (so a
+- * -c/-u command must be preserved for apd's root_shell); false for SUPERCMD
+- * (truncate <key> -Z <sctx>), which is a plain root shell request that sh
+- * should get with no args.
++/* Grant root, then let kp_after_getname_flags() repoint the execve.
++ *
++ * ★★★ 2026-11-07 定稿：忠实恢复官方 KernelPatch 的【两条独立路径】，
++ * 不再把它们的 argv 语义合并成一套兜底（0001 曾合并成一律 sh；0002 第一版
++ * 又用「扫 -c / 洗位置参数」二次合并，均被真机取证否决）。
++ *
++ * 路径一 SUPERCMD（su_exec == false，/system/bin/truncate <key> -Z <sctx>）：
++ *   官方 supercmd.c 自己在内核里消费 <key>/-Z/sctx（*uargv += pi*8），
++ *   目标 /system/bin/sh。本函数把 uargv[1] 置 NULL 完成等价消费；
++ *   -c 形态把命令串挪到 argv[0]。sh 拿到干净交互会话 ⇒ 管理器 libsu 握手。
++ *
++ * 路径二 普通 su（su_exec == true，/system/bin/su|kp 或裸 su|kp）：
++ *   官方 sucompat.c:308-349 提权后把 filename 换成 /data/adb/apd，并把
++ *   argv[0] 伪装成 LEGACY_SU_PATH；**argv[1..] 一个字节都不碰**，完整交给
++ *   apd root_shell() 的 getopts 解析（-c/-s/-l/-p/-M/-g/-G/-Z/-no-pty，
++ *   以及 `su 0` / `su - root` 位置参数）。
++ *   本机 4.9：路径替换由 getname 钩子（本文件下方）按分支选 APD_PATH；
++ *   argv[0] 伪装用【纯指针搬运】copy_to_user(&uargv[0], &ufilename, 8)
++ *   —— 0002 已真机验证「往 8 字节指针槽写指针值」安全；不写用户栈
++ *   （kp49_compat.h §8b 实测会压坏 argv/envp 指针数组）、不覆写字符串本体
++ *   （历史 Kernel Panic 根因）。ufilename 指向的串属于本拦截集合，
++ *   apd cli.rs 的 arg0.ends_with("kp")||ends_with("su") 必然成立
++ *   ⇒ 进入 root_shell()。
++ *
++ * ★两条路径的 argv 改写都必须在 kp_commit_su() 之前：4.9 提权会切
++ *   addr_limit，之后 copy_to_user 失败（0001 真机实测）。
++ *
++ * @su_exec: true = 路径二普通 su；false = 路径一 SUPERCMD。
+  * @sctx: SELinux context to switch to.
+- * @out_filename: out-param, reserved for a caller-side filename swap.
+- *                ★2026-11-06 起恒为 NULL：路径替换统一由
++ * @out_filename: ★2026-11-06 起恒为 NULL：路径替换统一由
+  *                kp_after_getname_flags() 用 getname_kernel() 完成，
+  *                不再经用户指针回传。
+  *   the 4.9 entry writes it back to x0 because regs there is a local copy. */
+@@ -122,8 +144,7 @@ static long kp_redirect_to_sh(const struct pt_regs *regs, const char *what, uid_
+ {
+ 	char __user *ufilename = (char __user *)regs->regs[0];
+ 	char __user **uargv = (char __user **)regs->regs[1];
+-	const char *target = KP_SH_PATH;
+-	struct file *fp;
++	(void)manager_exec;
+ 
+ 	logki("execve %s by uid %u: granting root (sctx=%s)\n", what, uid,
+ 	      sctx ? sctx : "(kernel)");
+@@ -192,122 +213,123 @@ static long kp_redirect_to_sh(const struct pt_regs *regs, const char *what, uid_
+ 				logki("supercmd: argv -c rewrite failed\n");
+ 			else
+ 				logki("supercmd: argv rewritten to ['<cmd>', NULL] for %s\n", what);
++	} else {
++		/* ★★★ 2026-11-07 修复（真机取证闭环）：
++		 *
++		 * SUPERCMD 交互形态 = `truncate <key> -Z <sctx>`。filename 已被
++		 * getname 钩子换成 /system/bin/sh，但 argv 原样是
++		 *   ["/system/bin/truncate", <key>, "-Z", "u:r:magisk:s0"]
++		 * sh 把 argv[1]=<key> 当脚本文件 ⇒ ENOENT 立即退出 ⇒
++		 * libsu ShellImpl.shellCheck() 的 STDOUT 拿不到 SHELL_TEST ⇒
++		 * "Created process is not a shell" ⇒ APatchCli 4 级回退、UI 转圈。
++		 * 真机 dmesg 实锤：三次 `execve /system/bin/truncate by uid 10188:
++		 * granting root` + `supercmd: argv kept as-is for interactive sh`，
++		 * 每次 20~30ms 后紧跟 `'su' -> /system/bin/sh`（第 3 级兜底）。
++		 *
++		 * 正解 = 复刻上游 kernel/patch/common/supercmd.c 的
++		 * `*uargv += pi * 8`（消费 <key> / -Z / sctx）的等价物：
++		 *   不新增/覆写用户内存、不改 argv[0]，只把 argv[1] 置 NULL，
++		 *   让 sh 得到 ["<原 argv[0]>", NULL] 的干净交互会话。
++		 * 这正是 0001 patch :965-969 被删掉的旧代码
++		 *   `copy_to_user(&uargv[1], &nullp, sizeof(nullp))`，曾真机实测可用。
++		 *
++		 * ★必须在 kp_commit_su() **之前**（见本函数上方：提权后
++		 * copy_to_user 会失败）。<key> 与 -Z sctx 已由
++		 * kp_get_supercmd_sctx() 在 execve 钩子里提取完毕，截断无副作用；
++		 * RootService 的 app_process 命令是建好 shell 后往 STDIN 写的，
++		 * 不经过 execve argv。
++		 *
++		 * 订正 0001 的错误注释：替换 struct filename 只改「打开哪个可执行
++		 * 文件」，**不会**替换 argv[0]（execve 语义）；所以此处保留 argv[0]
++		 * 原值是正确的，不需要也不能把它改成 "sh"。 */
++		if (copy_to_user(&uargv[1], &null_ptr, sizeof(null_ptr)))
++			logki("supercmd: truncate argv[1] failed\n");
++		else
++			logki("supercmd: argv truncated to ['%s', NULL] for interactive sh\n",
++			      what);
++	}
++argv_done:
++	;
++	} else if (su_exec && uargv) {
++		/* ★★★ 2026-11-07 定稿：路径二 = 完全复刻官方 sucompat.c 的普通 su。
++		 *
++		 * 官方 handle_before_execve() 对 su 做三件事，顺序固定：
++		 *   ① commit_su() 提权；
++		 *   ② filp_open(apd_path) 成功 ⇒ filename 换 /data/adb/apd；
++		 *   ③ if (strcmp(legacy_su_path, filename)) ⇒
++		 *      set_user_arg_ptr(0, *uargv, 0, sp) 把 argv[0] 伪装成
++		 *      LEGACY_SU_PATH（"/system/bin/su"）。
++		 * **argv[1..] 原封不动** —— 那是 apd root_shell() 的 getopts 输入：
++		 *   -c/-s/-l/-p/-M/-g/-G/-Z/-no-pty，`su 0` / `su - root` 位置参数。
++		 * 内核「替 apd 洗掉位置参数」是语义欺骗（例如 `su -u 1000` 会静默
++		 * 变成 uid 0），0002 第一版正是这么错的，已否决。
++		 *
++		 * 本机 4.9 的等价实现（不引入已实测否决的用户栈写入）：
++		 *   - 路径替换 ② 由 kp_after_getname_flags() 用 getname_kernel()
++		 *     完成（纯内核对象），按 su/SUPERCMD 分支选 APD_PATH / SH_PATH；
++		 *   - 伪装 argv[0] ③ = 纯指针搬运：把 uargv[0] 这个【8 字节指针槽】
++		 *     写成 ufilename（execve 的 filename 用户缓冲区）的指针值。
++		 *     apd cli.rs 判据是 arg0.ends_with("kp")||ends_with("su")，
++		 *     本拦截集合的四种形态（/system/bin/su、/system/bin/kp、su、kp）
++		 *     全部天然满足 ⇒ 必然进入 root_shell()。
++		 *     若 argv[0] 已满足该判据，则连指针都不必搬（效果等价，更保守）。
++		 *   - 不写用户栈（kp49_compat.h §8b 实测压坏 argv/envp 数组）、
++		 *     不把字符串本体塞进 8 字节指针槽（历史 Kernel Panic 根因）、
++		 *     不动 argv[1..] 任何一个字节。
++		 * ★必须在 kp_commit_su() 之前（本函数上方已说明提权后
++		 *   copy_to_user 失败）。 */
++		char __user *a0 = NULL;
++		char a0buf[SU_PATH_MAX_LEN];
++		long a0len = 0;
++		bool arg0_ok = false;
++
++		if (!copy_from_user(&a0, &uargv[0], sizeof(a0)) && a0) {
++			a0len = strncpy_from_user(a0buf, a0, sizeof(a0buf));
++			if (a0len > 0) {
++				size_t l;
++
++				a0buf[sizeof(a0buf) - 1] = '\0';
++				l = strlen(a0buf);
++				/* apd/src/cli.rs:214-216 的实际判据 */
++				arg0_ok = l >= 2 && (!strcmp(a0buf + l - 2, "kp") ||
++						     !strcmp(a0buf + l - 2, "su"));
++			}
++		}
++
++		if (arg0_ok) {
++			logki("su: argv[0]='%s' already su/kp multicall; argv[1..] intact -> apd root_shell (%s)\n",
++			      a0buf, what);
++		} else if (ufilename) {
++			/* 只改 8 字节指针槽，值 = ufilename 指针；不新增/覆写用户字符串 */
++			if (copy_to_user(&uargv[0], &ufilename, sizeof(ufilename)))
++				logki("su: argv[0] repoint failed (%s)\n", what);
++			else
++				logki("su: argv[0] repointed to filename path; argv[1..] intact -> apd root_shell (%s)\n",
++				      what);
+ 		} else {
+-			/* ★★★ 2026-11-06 修正：交互形态【不要】改 argv[0]。
+-			 *
+-			 * 历史做法是把 argv[0] 改成字面量 "sh"。踩了两次：
+-			 *   1. filename 没改成 /system/bin/sh 时 → 真 toybox 被 exec，
+-			 *      它按 argv[0] 选子命令 ⇒ "toybox: Unknown command sh"
+-			 *      rc=127。
+-			 *   2. filename 已改成 /system/bin/sh（getname 钩子生效）后 →
+-			 *      argv[0]="sh" 是【裸名】，调用方（如 timeout / libc
+-			 *      execvp）会拿它再按 PATH 解析一次 ⇒
+-			 *      "timeout: exec sh: No such file or directory" rc=127。
+-			 *
+-			 * 正解：交互形态完全不碰 argv。filename 已被 getname 钩子换成
+-			 * /system/bin/sh，kernel 侧会把这个字符串本身作为 argv[0]
+-			 * 传给新程序（execve 语义），sh 因此得到干净的交互会话 ——
+-			 * 这正是 libsu RootServerMain 需要的。
+-			 *
+-			 * -c 形态才需要改 argv（把命令串挪到 argv[0] 等价于 sh -c cmd），
+-			 * 那段逻辑在上一分支，保持不变。 */
+-			logki("supercmd: argv kept as-is for interactive sh (%s)\n", what);
++			logki("su: argv[1..] intact -> apd root_shell (no argv[0] fix, %s)\n", what);
+ 		}
+-argv_done:
+-		;
+ 	} else if (!su_exec) {
+ 		logki("supercmd: argv path skipped (uargv NULL)\n");
+ 	}
+ 
+ 	kp_commit_su(0, sctx);
+ 
+-	/* apd is the full su daemon (handles -c/-s/-u/-l/-p/pty), so a real su
+-	 * exec goes to it. SUPERCMD stays on sh: apd's root_shell would parse
+-	 * the supercmd's "<key> -Z <sctx>" args with getopts and fail, whereas
+-	 * sh (no args) gives the manager its interactive root shell. */
+-	/* ★★★ 2026-11-06 定稿：apd 只在「su 带参数」时才用。
++	/* ★★★ 2026-11-07 定稿：路径替换统一由 kp_after_getname_flags() 完成。
+ 	 *
+-	 * 历史行为：su_exec && !manager_exec 一律转 apd。问题在于 libsu /
+-	 * 管理器探测「这个 su 能不能给我一个 shell」时用的是
+-	 *   su <args>  → 期望拿到 RootServerMain 的 shell 服务端
+-	 * 而本机的 /data/adb/apd 不是 sh，也不实现 RootServerMain 协议，
+-	 * 于是 libsu 判定
+-	 *   java.io.IOException: Created process is not a shell
+-	 * 然后回退重试（logcat 里每个会话刷一次，实测 4 次），虽然最终能
+-	 * 靠 sh 路径成功，但那 4 次失败会拖慢 UI、在弱机上表现为「转圈」。
++	 * 0001 曾在此算 wants_detached_shell / filp_open(APD_PATH) / target，
++	 * 但 target 只喂给一条日志、从不生效（真正替换在 getname 钩子），
++	 * 故 0002 删掉那段死代码。本轮把【分支决策】正式移进 getname 钩子：
++	 *   su_exec == true  → APD_PATH（apd 存在）/ SH_PATH（回退）
++	 *   su_exec == false → SH_PATH
++	 * execve 侧【绝不】覆写 caller 的 filename 缓冲（execvp("su") 只有
++	 * 3 字节缓冲，历史实测 SIGSEGV），也不写用户栈（会压坏 argv/envp
++	 * 指针数组）；三次实测否决记录见 0001 与本文件上方注释。
+ 	 *
+-	 * 判据改为：看 argv 是否为空（即"要不要一个交互 shell"）。
+-	 *   argv == NULL 或 argv[0] == NULL  → 只要 shell ⇒ 直接给 sh
+-	 *   有 argv                            → 需要 -c/-u/-Z 等 su 语义 ⇒ apd
+-	 * apd 不存在时仍回退 sh（原有逻辑保留）。 */
+-	if (su_exec && !manager_exec) {
+-		bool wants_detached_shell = false;
+-		char __user **av = (char __user **)regs->regs[1];
+-
+-		if (!av) {
+-			wants_detached_shell = true;
+-		} else {
+-			char __user *a0p = NULL;
+-			if (copy_from_user(&a0p, &av[0], sizeof(a0p)) || !a0p)
+-				wants_detached_shell = true;
+-		}
+-
+-		if (wants_detached_shell) {
+-			logki("su with empty argv: give sh directly (no apd)\n");
+-		} else {
+-			fp = filp_open(APD_PATH, O_RDONLY | O_NOFOLLOW, 0);
+-			if (!IS_ERR(fp)) {
+-				filp_close(fp, NULL);
+-				target = APD_PATH;
+-			}
+-		}
+-	}
+-	logki("redirect to %s\n", target);
+-
+-	/* ★★★ 2026-11-06 方案定稿——路径改写必须在这里做，不能只靠 getname 钩子。
+-	 *
+-	 * 历史结论订正：
+-	 *   - 「原地覆写 caller filename 缓冲」：execv("/system/bin/kp") 的 15 字节
+-	 *     缓冲写 14 字节侥幸成功；execvp("su")/execvp("kp") 的 3 字节缓冲被踩烂
+-	 *     ⇒ SIGSEGV。可见**不能**按 caller 缓冲的长短去写。
+-	 *   - 「只靠 getname_flags 钩子」：**不成立**。kp_is_su_name() 只认
+-	 *     su/kp 两种名字，SUPERCMD 是 /system/bin/truncate，压根不匹配
+-	 *     ⇒ toybox 真的被 exec 了，只因 argv[0] 被改成 "sh" 而报
+-	 *     "toybox: Unknown command sh" rc=127（本轮实测）。
+-	 *   - 「copy_to_user_stack 下溢」：那是 4.9 拿不到用户 sp；
+-	 *     kp49_compat.h §8c 用栈顶推导修好后这条路**已经可用**。
+-	 *
+-	 * 做法：把 filename 换成一个**新压到用户栈**的目标路径。
+-	 *   - 不覆写 caller 原缓冲 ⇒ 短缓冲也不会被踩烂
+-	 *   - 新串在 sp 以下、16 字节对齐 ⇒ 不压 argv/envp 指针数组
+-	 *   - 长度由我们控制 ⇒ 与 caller 缓冲长短无关
+-	 * 同 KSU sucompat 的 userspace_stack_buffer()，已在设备验证。
+-	 *
+-	 * 必须在 kp_commit_su() 之后再写：本文件的 argv 改写段已说明提权后
+-	 * copy_to_user 会失败——但那是因为当时 sp 恒为 0 走了下溢路径。
+-	 * 现在 sp 正确，故放到提权之后也不影响；仍放在之后是为了让 target
+-	 * 决策（是否走 apd）先定稿。 */
+-	/* ★★★ 2026-11-06 定稿：execve 侧【不再】改写 filename。
+-	 *
+-	 * 历史教训（三次实测，均记为否决）：
+-	 *   a. 原地覆写 caller 缓冲 —— execvp("su") 只有 3 字节缓冲，
+-	 *      写 "/system/bin/sh" 直接踩烂 ⇒ 调用方 SIGSEGV。
+-	 *   b. 往用户栈压新串（kp49_user_stack_buffer，sp-len-16）——
+-	 *      execve 的 argv/envp 指针数组本身就在 sp 附近，会被压坏；
+-	 *      本文件顶部注释已记录同一条教训。
+-	 *   c. 只改 argv 不改 filename —— toybox 按 argv[0] 选子命令，
+-	 *      报 "toybox: Unknown command sh" rc=127。
+-	 *
+-	 * 正解：路径替换统一由 getname_flags 的 after 钩子完成
+-	 * （kp_after_getname_flags 用 getname_kernel() 在内核侧分配新的
+-	 *  struct filename 替换 args->ret）。该钩子在文件查找【之前】触发，
+-	 * 与用户内存完全解耦，且已覆盖 SUPERCMD（/system/bin/truncate）。
+-	 *
+-	 * 本函数现在只负责两件事：
+-	 *   1. 决定是否提权（kp_commit_su，见上文）
+-	 *   2. 改写 argv（原地改指针槽，不新增内存 ⇒ 安全） */
+-	logki("redirect: path swap delegated to getname hook (%s)\n", target);
+-	(void)ufilename;
++	 * 本函数只负责：① 按路径改写 argv（上方，必须在提权前）
++	 * ② kp_commit_su() 提权。 */
++	logki("redirect: path swap via getname hook [%s]\n",
++	      su_exec ? "su -> apd (argv intact)" : "supercmd -> sh (argv consumed)");
+ 
+ 	/* ★★★ 2026-11-06 修复「execve 只准执行一次」：
+ 	 *
+@@ -361,6 +383,7 @@ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ 	typeof(&putname) kp_putname;
+ 	struct filename *nf;
+ 	bool is_supercmd = false;
++	bool is_su = false;
+ 
+ 	if (IS_ERR_OR_NULL(fn))
+ 		return;
+@@ -373,8 +396,9 @@ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ 
+ 	su_path = kp_su_get_path();
+ 	if (kp_is_su_name(fn->name, su_path)) {
+-		/* su / kp：走 apd（它能处理 -c/-u/-l/pty 全套 su 语义），
+-		 * apd 不在就退回 sh。 */
++		/* ★路径二（普通 su/kp）：filename 换 /data/adb/apd，
++		 * argv[1..] 完整交给 apd root_shell()；见下方「目标选择」。 */
++		is_su = true;
+ 	} else if (fn->name && strcmp(fn->name, SUPERCMD) == 0) {
+ 		/* ★★★ 2026-11-06：SUPERCMD (/system/bin/truncate) 也走本通道。
+ 		 *
+@@ -398,22 +422,35 @@ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ 		return;
+ 	}
+ 
+-	/* 目标选择。
+-	 *
+-	 * ★2026-11-06 定稿：一律给 sh，不再优先 apd。
++	/* 目标选择 —— ★2026-11-07 定稿：忠实恢复官方两条路径的目标程序。
+ 	 *
+-	 * 原本 su/kp 会优先转 /data/adb/apd（想借它处理 -c/-u/-l/pty 全套 su
+-	 * 语义）。但实测本机 apd 既不是 sh、也不实现 libsu RootServerMain
+-	 * 协议，libsu 探测 shell 时必然报
+-	 *   java.io.IOException: Created process is not a shell
+-	 * 然后回退重试 —— 每个会话刷一次，弱机上表现为授权页「转圈」。
++	 * 路径一 SUPERCMD：官方 supercmd.c 在内核里消费 <key>/-Z/sctx，
++	 *   filename 换 SH_PATH（/system/bin/sh）。argv 消费已在
++	 *   kp_redirect_to_sh() 完成。
++	 * 路径二 普通 su/kp：官方 sucompat.c:309-349 用 filp_open(apd_path)
++	 *   判断 apd 是否存在：
++	 *     存在   → filename 换 APD_PATH，argv[1..] 完整交给 apd root_shell()
++	 *     不存在 → 回退 SH_PATH（参数交给 sh 自己处理）
++	 *   这是官方原样的分支，0001 把它写成「一律 sh」正是本轮要修的根因。
+ 	 *
+-	 * sh 本身认 "-c cmd"，所以 "su -c id" 在 sh 路径下依然能跑；
+-	 * -u/-Z 等参数由 execve 钩子在提权阶段处理，与目标程序无关。
+-	 * ⇒ 统一走 sh，行为可预测，且与 SUPERCMD 路径完全一致。 */
+-	target = SH_PATH;
+-	if (is_supercmd)
+-		target = SH_PATH;
++	 * ★与 libsu 的关系：管理器造 root shell 走的是【路径一 SUPERCMD】
++	 *   （truncate <key> -Z <sctx>），不经过本分支；所以这里恢复 apd 转派
++	 *   **不会**重新引入「Created process is not a shell / UI 转圈」。
++	 *   apd 与 libsu 的耦合只发生在路径二（终端 / 第三方 App 的 su）。 */
++	if (is_su) {
++		struct file *fp = filp_open(APD_PATH, O_RDONLY, 0);
++
++		if (!IS_ERR(fp)) {
++			filp_close(fp, NULL);
++			target = APD_PATH;
++		} else {
++			logki("su: apd not available (%ld), fall back to sh\n",
++			      PTR_ERR(fp));
++			target = SH_PATH;
++		}
++	} else {
++		target = SH_PATH;	/* is_supercmd */
++	}
+ 
+ 	kp_getname = (typeof(kp_getname))kallsyms_lookup_name("getname_kernel");
+ 	kp_putname = (typeof(kp_putname))kallsyms_lookup_name("putname");
+@@ -429,10 +466,10 @@ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ 	if (IS_ERR_OR_NULL(nf))
+ 		return;
+ 
+-	logki("getname redirect: '%s' -> '%s' (uid %u)%s\n",
++	logki("getname redirect: '%s' -> '%s' (uid %u) [%s]\n",
+ 	      fn->name ? fn->name : "(null)", target,
+ 	      from_kuid(current_user_ns(), current_uid()),
+-	      is_supercmd ? " [supercmd]" : "");
++	      is_supercmd ? "path1 supercmd->sh" : "path2 su");
+ 	kp_putname(fn);
+ 	args->ret = (unsigned long)nf;
+ }

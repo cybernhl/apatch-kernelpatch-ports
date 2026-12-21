@@ -1,0 +1,7 @@
+.DS_Store
+*.swp
+*.tmp
+bin/
+
+!kernel-5.4/moto-g34-5.4.274/bin/
+!kernel-5.4/moto-g34-5.4.274/bin/*.ko

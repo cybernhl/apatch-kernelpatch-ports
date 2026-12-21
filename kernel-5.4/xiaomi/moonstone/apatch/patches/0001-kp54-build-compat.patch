@@ -1,0 +1,534 @@
+From 96f59a491293704c2203c875684e09bd61d082a4 Mon Sep 17 00:00:00 2001
+From: apatch-kernelpatch-ports <ports@localhost>
+Date: Tue, 15 Dec 2026 03:07:38 +0000
+Subject: [PATCH 1/3] kp54: build compat for kernel 5.4 vendor (moonstone)
+
+- CONFIG_KP_54_COMPAT opt-in in Kbuild (-std=gnu11, force-include
+  kp54_compat.h); no forced -DCONFIG_* defines
+- kp54_compat.h: fallthrough (5.9+) and copy_to_kernel_nofault ->
+  probe_kernel_write (5.8 rename) only
+- kallsyms_lookup_name is not exported on Xiaomi moonstone 5.4.191: recover it via
+  kprobe-by-name in symbol_resolver, route all LKM callers through
+  kp_kallsyms_lookup_name()
+- patch_memory: __flush_dcache_area/__set_fixmap not exported; flush via
+  exported __flush_icache_range, resolve __set_fixmap by name
+- kpm/module.c: guard PTE_GP independently (absent on 5.4)
+- accctl: find_get_task_by_vpid not exported; use find_task_by_vpid +
+  get_task_struct under RCU
+---
+ lkm/Kbuild                    | 13 ++++++++
+ lkm/compat_5_4/kp54_compat.h  | 35 ++++++++++++++++++++++
+ lkm/core/init.c               |  5 ++++
+ lkm/infra/patch_memory.c      | 37 +++++++++++++++++++++--
+ lkm/infra/secpass.c           |  9 +++---
+ lkm/infra/symbol_resolver.c   | 56 ++++++++++++++++++++++++++++-------
+ lkm/infra/symbol_resolver.h   |  6 ++++
+ lkm/kpm/module.c              | 33 +++++++++++++--------
+ lkm/kpm/symbols.c             |  6 ++--
+ lkm/manager/manager.c         |  7 +++--
+ lkm/supercall/accctl.c        |  8 ++++-
+ lkm/supercall/sucompat_hook.c |  9 +++---
+ 12 files changed, 184 insertions(+), 40 deletions(-)
+ create mode 100644 lkm/compat_5_4/kp54_compat.h
+
+diff --git a/lkm/Kbuild b/lkm/Kbuild
+index 858aa33..1c010e5 100644
+--- a/lkm/Kbuild
++++ b/lkm/Kbuild
+@@ -101,3 +101,16 @@ CFLAGS_hook/hook_engine.o += -fno-sanitize=shadow-call-stack
+ CFLAGS_hook/hook_engine.o += -mbranch-protection=bti
+ 
+ # Keep a trailing newline so config can be appended.
++
++# Kernel 5.4 vendor (non-GKI) compat, e.g. Moto G34 fogos 5.4.274.
++# Explicit opt-in like the 4.9 port's CONFIG_KP_49_COMPAT: without it the
++# official 5.10+ build is completely unaffected. No -DCONFIG_* forced
++# defines here: the module is built against the device's own config, so
++# struct module layout comes from autoconf.h alone (forcing e.g.
++# CONFIG_CONSTRUCTORS/CONFIG_FTRACE_MCOUNT_RECORD, which fogos leaves off,
++# would shift struct module fields and break unload).
++ifeq ($(CONFIG_KP_54_COMPAT),y)
++ccflags-y += -std=gnu11 -Wno-strict-prototypes
++ccflags-y += -include $(KP_LKM_DIR)/compat_5_4/kp54_compat.h
++$(info -- KP 5.4 device compat: ENABLED)
++endif
+diff --git a/lkm/compat_5_4/kp54_compat.h b/lkm/compat_5_4/kp54_compat.h
+new file mode 100644
+index 0000000..076a801
+--- /dev/null
++++ b/lkm/compat_5_4/kp54_compat.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Kernel 5.4 (non-GKI vendor, e.g. Motorola fogos 5.4.274) compatibility
++ * shims for the KernelPatch LKM. Only the pieces 5.4 genuinely lacks:
++ * everything else the 4.9 port needed (syscall pt_regs form, kernel_read
++ * loff_t* signature, linux/bits.h, linux/sched/task.h, kvzalloc,
++ * dir_context.actor) is already in its upstream-assumed form on 5.4.
++ * Force-included via CONFIG_KP_54_COMPAT in lkm/Kbuild.
++ */
++#ifndef _KP54_COMPAT_H_
++#define _KP54_COMPAT_H_
++
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
++#error "kp54_compat.h is for kernel 5.4 only; upstream LKM supports 5.10+ natively"
++#endif
++
++/* fallthrough: mainline added the macro in 5.9, but the Motorola 5.4
++ * vendor tree already backports it (include/linux/compiler_attributes.h
++ * defines it), so this guard is a no-op there and only protects builds
++ * against a vanilla 5.4 tree. */
++#ifndef fallthrough
++#define fallthrough ((void)0)
++#endif
++
++/* copy_to_kernel_nofault is the 5.8 rename of probe_kernel_write
++ * (EXPORT_SYMBOL_GPL on 5.4). */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
++#include <linux/uaccess.h>
++#define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))
++#define copy_from_kernel_nofault(dst, src, size) probe_kernel_read((dst), (src), (size))
++#endif
++
++#endif /* _KP54_COMPAT_H_ */
+diff --git a/lkm/core/init.c b/lkm/core/init.c
+index 535117f..e03127e 100644
+--- a/lkm/core/init.c
++++ b/lkm/core/init.c
+@@ -151,3 +151,8 @@ MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #else
+ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+ #endif
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++/* Motorola 5.4 vendor: kernel_read is EXPORT_SYMBOL_NS with this
++ * namespace (fs/read_write.c), not the VFS_internal one above. */
++MODULE_IMPORT_NS(ANDROID_GKI_VFS_EXPORT_ONLY);
++#endif
+diff --git a/lkm/infra/patch_memory.c b/lkm/infra/patch_memory.c
+index 27d38b3..3561529 100644
+--- a/lkm/infra/patch_memory.c
++++ b/lkm/infra/patch_memory.c
+@@ -42,10 +42,32 @@
+ 		caches_clean_inval_pou(__start, (end));                                  \
+ 	})
+ #else
+-#define kp_flush_dcache(start, sz) __flush_dcache_area((void *)(start), (sz))
++/* 5.4 vendor: __flush_dcache_area is declared but NOT exported, while
++ * __flush_icache_range is EXPORT_SYMBOL and does dc civac + ic ivau, which
++ * covers the dcache clean this path needs after a fixmap poke. */
++#define kp_flush_dcache(start, sz) __flush_icache_range((start), (start) + (sz))
+ #define kp_flush_icache(start, end) __flush_icache_range((start), (end))
+ #endif
+ 
++/* __set_fixmap is not exported on 5.4 vendor kernels, so the
++ * set_fixmap_offset()/clear_fixmap() macros (which call it directly) would
++ * leave an unresolved symbol. Resolve it by name at init and provide
++ * equivalents with the same semantics (FIXMAP_PAGE_NORMAL / clear). */
++typedef void (*kp_set_fixmap_t)(enum fixed_addresses idx, phys_addr_t phys,
++				pgprot_t prot);
++static kp_set_fixmap_t kp_set_fixmap_fn;
++
++static void *kp_set_fixmap_offset(enum fixed_addresses idx, phys_addr_t phys)
++{
++	kp_set_fixmap_fn(idx, phys & PAGE_MASK, FIXMAP_PAGE_NORMAL);
++	return (void *)(fix_to_virt(idx) + (phys & (PAGE_SIZE - 1)));
++}
++
++static void kp_clear_fixmap(enum fixed_addresses idx)
++{
++	kp_set_fixmap_fn(idx, 0, FIXMAP_PAGE_CLEAR);
++}
++
+ /* Resolve the physical address of a kernel VA through init_mm's page tables.
+  * Used for the data patch path (sys_call_table is rodata, not mapped via the
+  * direct kernel text alias, so we poke it through a fixmap). init_mm is cached
+@@ -105,9 +127,15 @@ static int kp_patch_data(void *dst, const void *src, size_t len)
+ 		return -ENOENT;
+ 	}
+ 	unsigned long phy_off = phy & ~PAGE_MASK;
+-	void *map = (void *)set_fixmap_offset(FIX_TEXT_POKE0, phy & PAGE_MASK) + phy_off;
++	void *map;
++
++	if (!kp_set_fixmap_fn) {
++		logke("__set_fixmap unresolved; data patch unavailable\n");
++		return -ENOENT;
++	}
++	map = kp_set_fixmap_offset(FIX_TEXT_POKE0, phy);
+ 	int ret = (int)copy_to_kernel_nofault(map, src, len);
+-	clear_fixmap(FIX_TEXT_POKE0);
++	kp_clear_fixmap(FIX_TEXT_POKE0);
+ 	if (!ret)
+ 		kp_flush_dcache((unsigned long)dst, len);
+ 	return ret;
+@@ -119,6 +147,9 @@ int kp_patch_memory_init(void)
+ 	 * but its stop_machine/struct-layout mismatch panics on some GKI builds.
+ 	 * Text and data are now both patched through the fixmap poke
+ 	 * (kp_patch_data) + manual cache flush, so no kernel helper is needed. */
++	kp_set_fixmap_fn = (kp_set_fixmap_t)kp_resolve_symbol_variant("__set_fixmap");
++	if (!kp_set_fixmap_fn)
++		logkw("failed to resolve __set_fixmap; data (sys_call_table) patch disabled\n");
+ 	kp_patch_init_mm = (struct mm_struct *)kp_resolve_symbol("init_mm");
+ 	if (!kp_patch_init_mm)
+ 		logkw("failed to resolve init_mm; data (sys_call_table) patch disabled\n");
+diff --git a/lkm/infra/secpass.c b/lkm/infra/secpass.c
+index 07d93a9..bf50ccd 100644
+--- a/lkm/infra/secpass.c
++++ b/lkm/infra/secpass.c
+@@ -14,6 +14,7 @@
+ #include <linux/types.h>
+ 
+ #include "../include/kp_lkm.h"
++#include "../infra/symbol_resolver.h"
+ #include "../kpm/module.h"
+ #include <hook.h>
+ 
+@@ -129,7 +130,7 @@ int kp_bypass_kcfi(void)
+ {
+ 	int rc = 0;
+ 
+-	unsigned long addr = kallsyms_lookup_name("find_check_fn");
++	unsigned long addr = kp_kallsyms_lookup_name("find_check_fn");
+ 	if (addr) {
+ 		kp_find_check_fn_addr = addr;
+ 		rc = hook((void *)addr, (void *)__replace_find_check_fn,
+@@ -140,7 +141,7 @@ int kp_bypass_kcfi(void)
+ 		logkw("find_check_fn not found; KPM kallsyms CFI check unshielded\n");
+ 	}
+ 
+-	addr = kallsyms_lookup_name("report_cfi_failure");
++	addr = kp_kallsyms_lookup_name("report_cfi_failure");
+ 	if (addr) {
+ 		kp_report_cfi_failure_addr = addr;
+ 		rc = hook((void *)addr, (void *)__replace_report_cfi_failure,
+@@ -149,9 +150,9 @@ int kp_bypass_kcfi(void)
+ 			logkw("hook report_cfi_failure error: %d\n", rc);
+ 	}
+ 
+-	addr = kallsyms_lookup_name("__cfi_slowpath_diag");
++	addr = kp_kallsyms_lookup_name("__cfi_slowpath_diag");
+ 	if (!addr)
+-		addr = kallsyms_lookup_name("__cfi_slowpath");
++		addr = kp_kallsyms_lookup_name("__cfi_slowpath");
+ 	if (addr) {
+ 		kp_cfi_slowpath_addr = addr;
+ 		rc = hook((void *)addr, (void *)__replace_cfi_slowpath,
+diff --git a/lkm/infra/symbol_resolver.c b/lkm/infra/symbol_resolver.c
+index a62c93d..ae5a2a5 100644
+--- a/lkm/infra/symbol_resolver.c
++++ b/lkm/infra/symbol_resolver.c
+@@ -3,14 +3,18 @@
+  * Copyright (C) 2023 bmax121. All Rights Reserved.
+  *
+  * Runtime symbol resolver. On GKI kernels kallsyms_lookup_name is exported to
+- * modules (the mainline 5.7 de-export was reversed for Android vendor use), so
+- * we link it directly and bootstrap everything else by name. kallsyms_on_each_
+- * symbol is NOT exported on 5.10; resolve it by name into a function pointer
+- * for CFI/llvm-mangled variant matching.
++ * modules (the mainline 5.7 de-export was reversed for Android vendor use),
++ * but Motorola's 5.4 vendor tree (fogos) does NOT export it, so linking it
++ * directly leaves an unresolved symbol at insmod. Recover its address with
++ * a kprobe registered by symbol name (register_kprobe is EXPORT_SYMBOL_GPL
++ * and CONFIG_KPROBES=y on fogos), then bootstrap everything else by name.
++ * kallsyms_on_each_symbol is likewise resolved by name for CFI/llvm-mangled
++ * variant matching.
+  */
+ #include "symbol_resolver.h"
+ 
+ #include <linux/kallsyms.h>
++#include <linux/kprobes.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/string.h>
+@@ -29,13 +33,44 @@ typedef int (*kp_kallsyms_on_each_symbol_t)(int (*fn)(void *, const char *, stru
+ 					    void *data);
+ #endif
+ 
+-/* Only meaningful for the name-lookup path below; kallsyms_lookup_name is
+- * exported on GKI 5.10 so we call it directly. */
+ static kp_kallsyms_on_each_symbol_t kp_on_each_symbol;
+ 
++typedef unsigned long (*kp_kallsyms_lookup_name_t)(const char *name);
++static kp_kallsyms_lookup_name_t kp_lookup_name_fn;
++
++/* Recover kallsyms_lookup_name via kprobe-by-name. The indirect call goes
++ * through the function body (not a .cfi_jt entry), so exempt it from CFI. */
++__attribute__((no_sanitize("cfi")))
++static int kp_bootstrap_lookup_name(void)
++{
++	struct kprobe kp = { .symbol_name = "kallsyms_lookup_name" };
++	int rc;
++
++	if (kp_lookup_name_fn)
++		return 0;
++	rc = register_kprobe(&kp);
++	if (rc) {
++		logke("register_kprobe(kallsyms_lookup_name) failed: %d\n", rc);
++		return rc;
++	}
++	kp_lookup_name_fn = (kp_kallsyms_lookup_name_t)kp.addr;
++	unregister_kprobe(&kp);
++	logki("kallsyms_lookup_name recovered via kprobe at %px\n",
++	      kp_lookup_name_fn);
++	return kp_lookup_name_fn ? 0 : -ENOENT;
++}
++
++__attribute__((no_sanitize("cfi")))
++unsigned long kp_kallsyms_lookup_name(const char *name)
++{
++	if (!kp_lookup_name_fn && kp_bootstrap_lookup_name())
++		return 0;
++	return kp_lookup_name_fn(name);
++}
++
+ unsigned long kp_resolve_symbol(const char *name)
+ {
+-	return kallsyms_lookup_name(name);
++	return kp_kallsyms_lookup_name(name);
+ }
+ 
+ struct kp_variant_ctx {
+@@ -82,14 +117,14 @@ void *kp_resolve_symbol_variant(const char *name)
+ 	char cfi_name[KSYM_NAME_LEN];
+ 	int n = snprintf(cfi_name, sizeof(cfi_name), "%s.cfi_jt", name);
+ 	if (n > 0 && n < (int)sizeof(cfi_name)) {
+-		unsigned long jt = kallsyms_lookup_name(cfi_name);
++		unsigned long jt = kp_kallsyms_lookup_name(cfi_name);
+ 		if (jt)
+ 			return (void *)jt;
+ 	}
+ 
+ 	struct kp_variant_ctx ctx = { .name = name, .name_len = strlen(name) };
+ 
+-	ctx.exact = kallsyms_lookup_name(name);
++	ctx.exact = kp_kallsyms_lookup_name(name);
+ 	if (ctx.exact)
+ 		return (void *)ctx.exact;
+ 	if (kp_on_each_symbol) {
+@@ -101,6 +136,7 @@ void *kp_resolve_symbol_variant(const char *name)
+ 
+ void kp_symres_init(void)
+ {
+-	kp_on_each_symbol = (kp_kallsyms_on_each_symbol_t)kallsyms_lookup_name("kallsyms_on_each_symbol");
++	kp_bootstrap_lookup_name();
++	kp_on_each_symbol = (kp_kallsyms_on_each_symbol_t)kp_kallsyms_lookup_name("kallsyms_on_each_symbol");
+ 	logki("symbol resolver ready (on_each_symbol=%px)\n", kp_on_each_symbol);
+ }
+diff --git a/lkm/infra/symbol_resolver.h b/lkm/infra/symbol_resolver.h
+index b4626ad..b3625ad 100644
+--- a/lkm/infra/symbol_resolver.h
++++ b/lkm/infra/symbol_resolver.h
+@@ -12,6 +12,12 @@
+ #define _KP_LKM_SYMBOL_RESOLVER_H_
+ #include <linux/types.h>
+ 
++/* kallsyms_lookup_name() equivalent. On kernels that do not export it
++ * (Motorola 5.4 vendor trees dropped the export), the address is recovered
++ * at init via a kprobe on the symbol name; see symbol_resolver.c. All LKM
++ * code must call this instead of kallsyms_lookup_name directly. */
++unsigned long kp_kallsyms_lookup_name(const char *name);
++
+ /* Initialize the resolver (recover kallsyms_on_each_symbol). */
+ void kp_symres_init(void);
+ 
+diff --git a/lkm/kpm/module.c b/lkm/kpm/module.c
+index 5abfd9c..bdb3e48 100644
+--- a/lkm/kpm/module.c
++++ b/lkm/kpm/module.c
+@@ -32,6 +32,7 @@
+ #include <asm/tlbflush.h>
+ 
+ #include "../include/kp_lkm.h"
++#include "../infra/symbol_resolver.h"
+ 
+ #define SZ_128M 0x08000000
+ 
+@@ -41,11 +42,19 @@
+  * GP (bit50) enables BTI. KPM pages must have them all clear. */
+ #ifndef PTE_PXN
+ #define KP_LKM_PTE_PXN (1UL << 53)
+-#define KP_LKM_PTE_UXN (1UL << 54)
+-#define KP_LKM_PTE_GP  (1UL << 50)
+ #else
+ #define KP_LKM_PTE_PXN PTE_PXN
++#endif
++#ifndef PTE_UXN
++#define KP_LKM_PTE_UXN (1UL << 54)
++#else
+ #define KP_LKM_PTE_UXN PTE_UXN
++#endif
++/* PTE_GP (BTI guarded page) only exists from 5.5; 5.4 has PTE_PXN but no
++ * PTE_GP, so guard it independently. Clearing bit 50 is harmless there. */
++#ifndef PTE_GP
++#define KP_LKM_PTE_GP  (1UL << 50)
++#else
+ #define KP_LKM_PTE_GP  PTE_GP
+ #endif
+ 
+@@ -390,7 +399,7 @@ static int simplify_symbols(struct kp_module *mod, struct kp_load_info *info)
+ 		{
+ 			unsigned long addr = kp_kpm_symbol_lookup(name);
+ 			if (!addr)
+-				addr = kallsyms_lookup_name(name);
++				addr = kp_kallsyms_lookup_name(name);
+ 			if (!addr) {
+ 				logke("unknown symbol: %s\n", name);
+ 				if (!info->info.error_msg[0])
+@@ -1106,14 +1115,14 @@ int kp_kpm_init(void)
+ 	 * (EXECMEM_MODULE_TEXT). None are exported to modules, but all are in
+ 	 * kallsyms. kp_malloc_exec falls back module_alloc -> execmem_alloc ->
+ 	 * vmalloc. */
+-	kp_module_alloc = (void *(*)(unsigned long))kallsyms_lookup_name("module_alloc");
+-	kp_module_memfree = (void (*)(void *))kallsyms_lookup_name("module_memfree");
+-	kp_execmem_alloc = (void *)kallsyms_lookup_name("execmem_alloc");
+-	kp_execmem_free = (void *)kallsyms_lookup_name("execmem_free");
+-	kp_flush_icache_all_fn = (void (*)(void))kallsyms_lookup_name("flush_icache_all");
+-	kp_set_memory_x = (int (*)(unsigned long, int))kallsyms_lookup_name("set_memory_x");
+-	kp_set_memory_nx = (int (*)(unsigned long, int))kallsyms_lookup_name("set_memory_nx");
+-	kp_kpm_init_mm = (struct mm_struct *)kallsyms_lookup_name("init_mm");
++	kp_module_alloc = (void *(*)(unsigned long))kp_kallsyms_lookup_name("module_alloc");
++	kp_module_memfree = (void (*)(void *))kp_kallsyms_lookup_name("module_memfree");
++	kp_execmem_alloc = (void *)kp_kallsyms_lookup_name("execmem_alloc");
++	kp_execmem_free = (void *)kp_kallsyms_lookup_name("execmem_free");
++	kp_flush_icache_all_fn = (void (*)(void))kp_kallsyms_lookup_name("flush_icache_all");
++	kp_set_memory_x = (int (*)(unsigned long, int))kp_kallsyms_lookup_name("set_memory_x");
++	kp_set_memory_nx = (int (*)(unsigned long, int))kp_kallsyms_lookup_name("set_memory_nx");
++	kp_kpm_init_mm = (struct mm_struct *)kp_kallsyms_lookup_name("init_mm");
+ 	logki("kpm runtime: module_alloc=%px execmem_alloc=%px set_memory_x=%px init_mm=%px\n",
+ 	      kp_module_alloc, kp_execmem_alloc, kp_set_memory_x, kp_kpm_init_mm);
+ 
+@@ -1142,7 +1151,7 @@ int kp_kpm_init(void)
+ 	}
+ 
+ 	kp_real_kallsyms_on_each_symbol =
+-		(kp_kallsyms_on_each_symbol_t)kallsyms_lookup_name("kallsyms_on_each_symbol");
++		(kp_kallsyms_on_each_symbol_t)kp_kallsyms_lookup_name("kallsyms_on_each_symbol");
+ 	WRITE_ONCE(kp_kpm_ready, true);
+ 
+ 	logki("kpm loader ready (module_alloc=%px flush_icache_all=%px tramp=%px)\n", kp_module_alloc,
+diff --git a/lkm/kpm/symbols.c b/lkm/kpm/symbols.c
+index 78f614a..ae1b8dc 100644
+--- a/lkm/kpm/symbols.c
++++ b/lkm/kpm/symbols.c
+@@ -169,7 +169,7 @@ static int (*kp_kpm_kallsyms_on_each_symbol_fn)(
+  * (*kf_name), so a KPM referencing e.g. strncat accesses the pointer-variable
+  * symbol kf_strncat and needs a slot, populated from the running kernel. */
+ #define KP_KPM_KFUNC_INIT(name) \
+-	kf_##name = (typeof(kf_##name))kallsyms_lookup_name(#name)
++	kf_##name = (typeof(kf_##name))kp_kallsyms_lookup_name(#name)
+ #define KP_KPM_KFUNC_ENTRY(name) \
+ 	{ "kf_" #name, (unsigned long)&kf_##name }
+ 
+@@ -353,7 +353,7 @@ static struct kp_kpm_symbol kp_kpm_symbols[] = {
+ int kp_kpm_symbols_init(void)
+ {
+ 	kp_kpm_printk_fn = kp_kpm_printk;
+-	kp_kpm_kallsyms_lookup_name_fn = kallsyms_lookup_name;
++	kp_kpm_kallsyms_lookup_name_fn = kp_kallsyms_lookup_name;
+ 	/* Route KPM kallsyms iteration through the bti-c trampoline + CFI shield
+ 	 * so Qualcomm's find_check_fn() panic and the BTI fault on bare-metal
+ 	 * callbacks are avoided. */
+@@ -410,7 +410,7 @@ int kp_kpm_symbols_init(void)
+ 	/* arm64 GKI: syscalls go through __arm64_sys_* wrappers, so the KPM must
+ 	 * parse syscall args with the wrapper ABI (narg + 1). */
+ 	kp_kpm_has_syscall_wrapper = 0;
+-	if (kallsyms_lookup_name("__arm64_sys_openat"))
++	if (kp_kallsyms_lookup_name("__arm64_sys_openat"))
+ 		kp_kpm_has_syscall_wrapper = 1;
+ 
+ 	logki("kpm stack facts: stack_in_task=%d stack_end=%d has_syscall_wrapper=%d\n",
+diff --git a/lkm/manager/manager.c b/lkm/manager/manager.c
+index 9cf2f21..450bcaa 100644
+--- a/lkm/manager/manager.c
++++ b/lkm/manager/manager.c
+@@ -24,6 +24,7 @@
+ #include <linux/uaccess.h>
+ 
+ #include "../include/kp_lkm.h"
++#include "../infra/symbol_resolver.h"
+ #include <hook.h>
+ 
+ #define KP_PACKAGES_LIST "/data/system/packages.list"
+@@ -315,13 +316,13 @@ void hook_rename_lsm(void)
+ 	unsigned long addr;
+ 	hook_err_t rc;
+ 
+-	kp_dentry_path_raw = (kp_dentry_path_raw_t)kallsyms_lookup_name("dentry_path_raw");
++	kp_dentry_path_raw = (kp_dentry_path_raw_t)kp_kallsyms_lookup_name("dentry_path_raw");
+ 	if (!kp_dentry_path_raw) {
+ 		logkw("no symbol: dentry_path_raw\n");
+ 		return;
+ 	}
+ 
+-	addr = kallsyms_lookup_name("security_path_rename");
++	addr = kp_kallsyms_lookup_name("security_path_rename");
+ 	if (addr) {
+ 		kp_rename_hook_addr = addr;
+ 		kp_rename_hook_cb = kp_after_security_path_rename;
+@@ -330,7 +331,7 @@ void hook_rename_lsm(void)
+ 		return;
+ 	}
+ 
+-	addr = kallsyms_lookup_name("security_inode_rename");
++	addr = kp_kallsyms_lookup_name("security_inode_rename");
+ 	if (addr) {
+ 		kp_rename_hook_addr = addr;
+ 		kp_rename_hook_cb = kp_after_security_inode_rename;
+diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
+index 0e93f5a..986be36 100644
+--- a/lkm/supercall/accctl.c
++++ b/lkm/supercall/accctl.c
+@@ -185,7 +185,13 @@ int kp_task_su(pid_t pid, uid_t to_uid, const char *sctx)
+ 	const struct cred *old;
+ 	struct cred *new;
+ 
+-	task = find_get_task_by_vpid(pid);
++	/* find_get_task_by_vpid is not exported on 5.4 vendor kernels;
++	 * find_task_by_vpid is EXPORT_SYMBOL_GPL. Same refcount semantics. */
++	rcu_read_lock();
++	task = find_task_by_vpid(pid);
++	if (task)
++		get_task_struct(task);
++	rcu_read_unlock();
+ 	if (!task) {
+ 		logke("task_su: no task pid %d\n", pid);
+ 		return -ESRCH;
+diff --git a/lkm/supercall/sucompat_hook.c b/lkm/supercall/sucompat_hook.c
+index 57bcfc4..1c70d6c 100644
+--- a/lkm/supercall/sucompat_hook.c
++++ b/lkm/supercall/sucompat_hook.c
+@@ -23,6 +23,7 @@
+ #include <scdefs.h>
+ 
+ #include "../include/kp_lkm.h"
++#include "../infra/symbol_resolver.h"
+ #include "../infra/syscall_table.h"
+ #include "../manager/manager.h"
+ #include <hook.h>
+@@ -195,8 +196,8 @@ static void kp_after_getname_flags(hook_fargs4_t *args, void *udata)
+ 		typeof(&getname_kernel) kp_getname;
+ 		typeof(&putname) kp_putname;
+ 
+-		kp_getname = (typeof(kp_getname))kallsyms_lookup_name("getname_kernel");
+-		kp_putname = (typeof(kp_putname))kallsyms_lookup_name("putname");
++		kp_getname = (typeof(kp_getname))kp_kallsyms_lookup_name("getname_kernel");
++		kp_putname = (typeof(kp_putname))kp_kallsyms_lookup_name("putname");
+ 		if (kp_getname && kp_putname) {
+ 			struct filename *nf = kp_getname(sh_path);
+ 			if (!IS_ERR_OR_NULL(nf)) {
+@@ -211,9 +212,9 @@ static int kp_hook_getname_flags(void)
+ {
+ 	unsigned long addr;
+ 
+-	addr = kallsyms_lookup_name("__original_getname_flags");
++	addr = kp_kallsyms_lookup_name("__original_getname_flags");
+ 	if (!addr)
+-		addr = kallsyms_lookup_name("getname_flags");
++		addr = kp_kallsyms_lookup_name("getname_flags");
+ 	if (!addr) {
+ 		logki("sucompat: getname_flags not found, path-probe unavailable\n");
+ 		return -ENOENT;
+-- 
+2.43.0
+

@@ -1,0 +1,76 @@
+name: Check device-info issue attachments
+
+# Parses attachments from [device-info] issues (info txt, kernel config,
+# stock modules zip) and posts/updates one summary comment. Attachments are
+# untrusted: they are only parsed, never executed. Adding a target stays a
+# manual maintainer step; this workflow never builds or commits anything.
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: device-info-issue-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: >-
+      startsWith(github.event.issue.title, '[device-info]') ||
+      contains(github.event.issue.labels.*.name, 'device-info')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Analyse attachments
+        id: check
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          printf '%s' "$ISSUE_BODY" > /tmp/issue-body.md
+          python3 tools/check_issue_attachments.py \
+            --body-file /tmp/issue-body.md --out /tmp/summary.md
+
+      - name: Create labels if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create device-info --color 0e8a16 \
+            --description "Stock kernel info for a new/updated target" --force || true
+          gh label create device-info-checked --color 1d76db \
+            --description "Attachments checked, ready for maintainer review" --force || true
+          gh label create device-info-incomplete --color d93f0b \
+            --description "Attachments missing or incomplete" --force || true
+
+      - name: Post or update summary comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          marker='<!-- device-info-check -->'
+          existing=$(gh api "repos/${{ github.repository }}/issues/$ISSUE/comments" \
+            --paginate --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | head -1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$existing" \
+              -F body=@/tmp/summary.md >/dev/null
+          else
+            gh issue comment "$ISSUE" --body-file /tmp/summary.md
+          fi
+
+      - name: Label result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          COMPLETE: ${{ steps.check.outputs.complete }}
+        run: |
+          if [ "$COMPLETE" = "true" ]; then
+            gh issue edit "$ISSUE" --add-label device-info-checked \
+              --remove-label device-info-incomplete || true
+          else
+            gh issue edit "$ISSUE" --add-label device-info-incomplete \
+              --remove-label device-info-checked || true
+          fi

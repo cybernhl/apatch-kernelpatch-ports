@@ -1,0 +1,135 @@
+name: Device kernel info (new target data)
+description: >-
+  Provide stock kernel information (info txt, /proc/config.gz, stock vendor
+  modules) for a device / kernel version so a KernelPatch target can be added
+  or verified. Any device and any system version is welcome — a newer build
+  becomes a new target. No root required.
+title: "[device-info] "
+labels: ["device-info"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## What this is for
+
+        Porting APatch KernelPatch (an LKM, `kernelpatch.ko`) to a device
+        requires matching the stock kernel exactly: vermagic, module symbol
+        CRCs (`CONFIG_MODVERSIONS`), and the original kernel `.config`.
+        The files below let the maintainer verify compatibility instead of
+        guessing. **No root, su, or device modification is needed** —
+        everything is ordinary ADB. Example device: HONOR X9a, but any
+        device / any MagicOS or system version is welcome.
+
+        ## Step 1. Connect via ADB
+
+        Enable Developer Options + USB Debugging, connect the phone, accept
+        the authorization prompt, then confirm:
+
+        ```bash
+        adb devices
+        ```
+
+        ## Step 2. Collect device/kernel info
+
+        ```bash
+        adb shell "{ echo ===== IDENTITY =====; id; getenforce; echo ===== KERNEL =====; uname -a; cat /proc/version; echo ===== PROPS =====; echo ro.build.fingerprint:; getprop ro.build.fingerprint; echo ro.build.version.incremental:; getprop ro.build.version.incremental; echo ro.build.version.release:; getprop ro.build.version.release; echo ro.build.version.security_patch:; getprop ro.build.version.security_patch; echo ro.product.model:; getprop ro.product.model; echo ro.product.device:; getprop ro.product.device; echo ro.board.platform:; getprop ro.board.platform; echo ro.vendor.build.fingerprint:; getprop ro.vendor.build.fingerprint; echo ===== CONFIG =====; ls -l /proc/config.gz; echo ===== MODULE DIRS =====; ls -l /vendor/lib/modules/; ls -l /vendor_dlkm/lib/modules/; ls -l /odm/lib/modules/; } > /sdcard/device-info.txt 2>&1"
+        adb pull /sdcard/device-info.txt .
+        ```
+
+        ## Step 3. Kernel build config (most valuable)
+
+        ```bash
+        adb pull /proc/config.gz device-config.gz
+        ```
+
+        If that fails, try:
+
+        ```bash
+        adb shell "zcat /proc/config.gz > /sdcard/device-config.txt"
+        adb pull /sdcard/device-config.txt .
+        ```
+
+        If `/proc/config.gz` is inaccessible, that's fine — note the error
+        in the issue.
+
+        ## Step 4. One or two stock modules (optional, highly valuable)
+
+        From the Step 2 listing, pick one or two small `.ko` files:
+
+        ```bash
+        adb pull /vendor/lib/modules/EXAMPLE.ko .
+        adb pull /vendor_dlkm/lib/modules/EXAMPLE.ko .
+        ```
+
+        Replace `EXAMPLE.ko` with a real filename. GitHub issues cannot
+        attach `.ko` files directly, so put the module(s) into a zip first
+        (e.g. right-click → Compress), giving `device-modules.zip`. If
+        SELinux blocks reading them, please don't try to bypass it — the
+        error message itself is useful information.
+
+        ## Step 5. Attach the files in the field below
+
+        | File | Priority |
+        |---|---|
+        | `device-info.txt` | Required |
+        | `device-config.gz` / `.txt` | Very important |
+        | `device-modules.zip` (1–2 stock `.ko` inside) | Optional, highly valuable |
+
+        After you submit, an automated check downloads the attachments,
+        extracts the kernel release / config / module vermagic + CRCs, and
+        posts a summary comment on this issue. A maintainer then reviews it
+        and adds or verifies the target — builds are **not** auto-generated
+        from issue data.
+  - type: input
+    id: device_model
+    attributes:
+      label: Device model
+      description: e.g. HONOR X9a 5G (RMO-NX1)
+      placeholder: "HONOR X9a 5G (RMO-NX1)"
+    validations:
+      required: true
+  - type: input
+    id: system_version
+    attributes:
+      label: System version
+      description: e.g. MagicOS 7.1.0.337(C185E7R2P4), Android 13
+      placeholder: "MagicOS 7.1.0.337(C185E7R2P4)"
+    validations:
+      required: true
+  - type: input
+    id: kernel_uname
+    attributes:
+      label: Kernel release (uname -r)
+      description: Full kernelrelease string, including any -dirty suffix.
+      placeholder: "5.4.274-qgki-g6bced53b6b8b"
+    validations:
+      required: true
+  - type: input
+    id: fingerprint
+    attributes:
+      label: Build fingerprint
+      description: Output of getprop ro.build.fingerprint (also in the info txt).
+      placeholder: "HONOR/RMO-NX1/HNRMO-Q:13/HONORRMO-N21/7.1.0.337C185E7R2P4:user/release-keys"
+    validations:
+      required: false
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Attachments
+      description: >-
+        Drag the files here: device-info.txt (required),
+        device-config.gz or device-config.txt (very important), and
+        device-modules.zip with 1-2 stock .ko files inside (optional).
+        Note any step that failed and its error message.
+      placeholder: "Drag device-info.txt, device-config.gz and device-modules.zip here…"
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: Collected without root/su and without modifying the device
+          required: true
+        - label: The attached files come from the device and version stated above
+          required: true

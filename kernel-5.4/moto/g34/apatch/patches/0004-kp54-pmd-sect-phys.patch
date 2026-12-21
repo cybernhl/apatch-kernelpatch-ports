@@ -1,0 +1,17 @@
+--- a/lkm/infra/patch_memory.c
++++ b/lkm/infra/patch_memory.c
+@@ -106,7 +106,13 @@
+ 	pmd = pmd_offset(pud, addr);
+ #if defined(pmd_leaf)
+ 	if (pmd_leaf(*pmd))
+-		return __pmd_to_phys(*pmd) + (addr & ~PMD_MASK);
++		return (__pmd_to_phys(*pmd) & PMD_MASK) + (addr & ~PMD_MASK);
++#elif defined(pmd_sect)
++	/* Linux 5.4 arm64 has no pmd_leaf(); kernel image text/data are
++	 * mapped as 2 MiB PMD section blocks (map_kernel_segment with
++	 * flags 0). Treat them as leaves or kp_patch_data returns ENOENT. */
++	if (pmd_sect(*pmd))
++		return (__pmd_to_phys(*pmd) & PMD_MASK) + (addr & ~PMD_MASK);
+ #endif
+ 	if (pmd_none(*pmd) || pmd_bad(*pmd))
+ 		return 0;
