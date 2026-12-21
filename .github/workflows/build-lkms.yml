@@ -345,3 +345,43 @@ jobs:
           name: xiaomi-moonstone-5.4.191-qgki-kernelpatch-ko
           path: artifact-xiaomi-moonstone-5.4.191-qgki/**
           if-no-files-found: error
+
+  build-gki-5.4:
+    name: Build Android GKI 5.4 (5.4.302-android12-9) KernelPatch LKM
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make bison flex libssl-dev bc libelf-dev cpio xz-utils gcc-aarch64-linux-gnu
+
+      - name: Build KernelPatch LKM (kernel/common android12-5.4, gki_defconfig, clang r416183b)
+        env:
+          WORKDIR: ${{ runner.temp }}/gki-5.4.302-android12-9
+          JOBS: '4'
+        run: |
+          bash kernel-5.4/gki/apatch/build.sh
+
+      - name: Stage Artifact (ko at zip root)
+        env:
+          WORKDIR: ${{ runner.temp }}/gki-5.4.302-android12-9
+        run: |
+          KO="$WORKDIR/gki-5.4.302-android12-9-kernelpatch.ko"
+          test -f "$KO" || { echo "::error::missing built ko: $KO"; exit 1; }
+          STAGE="$GITHUB_WORKSPACE/artifact-gki-5.4.302-android12-9"
+          mkdir -p "$STAGE/patches"
+          cp "$KO" "$STAGE/"
+          cp kernel-5.4/gki/apatch/patches/*.patch "$STAGE/patches/"
+          test -f "$STAGE/gki-5.4.302-android12-9-kernelpatch.ko"
+          ls -laR "$STAGE"
+          sha256sum "$STAGE/gki-5.4.302-android12-9-kernelpatch.ko"
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gki-5.4.302-android12-9-kernelpatch-ko
+          path: artifact-gki-5.4.302-android12-9/**
+          if-no-files-found: error

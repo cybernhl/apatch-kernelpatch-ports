@@ -1,0 +1,1 @@
+5.4.302-android12-9-g250657e3e4fa SMP preempt mod_unload modversions aarch64
