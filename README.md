@@ -24,7 +24,7 @@
 | HUAWEI P50 Pro (`JAD-AL80`, SM8350/lahaina) | `5.4.86-qgki-g25655b54fb05-dirty` | [`kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/`](kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/README.md) | `build-huawei-p50-pro` | **Unproven**: HUAWEI source unpublished, no device config dump; OnePlusOSS SM8350 5.4.86 lahaina tree + QGKI merge config, `module_layout 0x9b28d0d7` from genksyms only | Pending |
 | Redmi Note 11 Pro 5G / POCO X4 Pro 5G (`veux`, SM6375/holi) | `5.4.274-qgki-g82179e362f33` | [`kernel-5.4/xiaomi/veux/5.4.274-qgki-g82179e362f33/`](kernel-5.4/xiaomi/veux/5.4.274-qgki-g82179e362f33/README.md) | `build-xiaomi-veux` | **Unproven**: device commit unpublished, no device config dump; Motorola kernel-msm 5.4.274 holi tree + QGKI merge config, `module_layout 0xfe3c41cc` from genksyms only | Pending |
 | POCO X5 5G (`moonstone`, SM6375/holi) | `5.4.191-qgki-gfb167cf72fb4` | [`kernel-5.4/xiaomi/moonstone/5.4.191-qgki-gfb167cf72fb4/`](kernel-5.4/xiaomi/moonstone/5.4.191-qgki-gfb167cf72fb4/README.md) | `build-xiaomi-moonstone` | **Unproven**: device commit unpublished, no device config dump; MiCode `moonstone-s-oss` 5.4.191 tree + QGKI merge config, `module_layout 0x9e5a19ee` from genksyms only | Pending |
-| Android GKI 5.4 (`android12-5.4`, self-built, not a device) | `5.4.302-android12-9-g250657e3e4fa` | [`kernel-5.4/gki/5.4.302-android12-9/`](kernel-5.4/gki/5.4.302-android12-9/README.md) | `build-gki-5.4` | In-tree `android/abi_gki_aarch64.xml`: `__versions` **54/54 covered match**, symvers 4698/4698, `module_layout 0x2f279e7b`; **12 undefined symbols are non-KMI** (trimmed on real GKI, load would fail) | Pending (expected to fail on trimmed GKI; factory `-ab<buildid>` vermagic will not match) |
+| Android GKI 5.4 (`android12-5.4`, self-built, not a device) | `5.4.302-android12-9-g250657e3e4fa` | [`kernel-5.4/gki/5.4.302-android12-9/`](kernel-5.4/gki/5.4.302-android12-9/README.md) | `build-gki-5-4` | In-tree `android/abi_gki_aarch64.xml`: `__versions` **54/54 covered match**, symvers 4698/4698, `module_layout 0x2f279e7b`; **12 undefined symbols are non-KMI** (trimmed on real GKI, load would fail) | Pending (expected to fail on trimmed GKI; factory `-ab<buildid>` vermagic will not match) |
 | Moto G55 | — | [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md) | — | Reserved placeholder; no device evidence yet | — |
 
 Notes on the two 5.4.254 builds: `00509` and `00513` are different
@@ -122,7 +122,7 @@ and `workflow_dispatch`. Thirteen jobs:
 | `build-huawei-p50-pro` | `huawei-p50-pro-5.4.86-qgki-kernelpatch-ko` |
 | `build-xiaomi-veux` | `xiaomi-veux-5.4.274-qgki-kernelpatch-ko` |
 | `build-xiaomi-moonstone` | `xiaomi-moonstone-5.4.191-qgki-kernelpatch-ko` |
-| `build-gki-5.4` | `gki-5.4.302-android12-9-kernelpatch-ko` |
+| `build-gki-5-4` | `gki-5.4.302-android12-9-kernelpatch-ko` |
 
 Moto, HONOR, Sony, HUAWEI, Xiaomi and GKI artifacts are staged so the `.ko` sits at the zip root with
 `patches/` beside it, and the job fails if the `.ko` is missing.
@@ -216,7 +216,7 @@ from a substitute source tree:
 > (`0x1e5b7ab7` on the G34) does **not** apply to the running vendor
 > kernel (`0xfe3c41cc`); applying it would break a correct build.
 > Always identify which batch a device CRC came from. The
-> `build-gki-5.4` target is the opposite case: a true GKI build
+> `build-gki-5-4` target is the opposite case: a true GKI build
 > (kernel/common `android12-5.4`, `gki_defconfig`) whose
 > `module_layout 0x2f279e7b` is the KMI value — correct for a
 > self-built GKI kernel with its exact release string, wrong for
