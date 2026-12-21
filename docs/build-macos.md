@@ -33,7 +33,9 @@ LKM_SRC=~/KernelPatch/kernel \
 ```
 
 What it detects/handles: non-macOS host (points at the per-target
-Linux `build.sh`), Homebrew presence, GNU make/sed vs BSD, `dtc`,
+Linux `build.sh`), Rosetta 2 on Apple Silicon (the Darwin
+`clang-r383902b` prebuilt is x86_64-only), Xcode Command Line
+Tools / `python3` / `perl`, Homebrew presence, GNU make/sed vs BSD, `dtc`,
 `bc`, `flex`, `bison >= 3` (stock macOS bison is 2.3), PATH order
 so GNU tools win, case-insensitive work directory (warns and shows
 the case-sensitive sparse-image commands, does not create one),
@@ -44,8 +46,10 @@ prints the compiler version for you to confirm — or set
 `CLANG_DIR` to an existing toolchain), the `<elf.h>` shim,
 idempotent `file2alias.c` `uuid_t` fix and TEE-entry stub,
 commenting out unneeded `sortextable`/`extract-cert`/
-`insert-sys-cert` host tools in `scripts/Makefile`, and post-build
-vermagic/CRC/CFI summary. It never uses `sudo` and never strips
+`insert-sys-cert` host tools in `scripts/Makefile`, an assertion
+that `CONFIG_CFI_CLANG`/`LTO_CLANG`/`MODVERSIONS`/`KPROBES` survive
+`olddefconfig`, and post-build vermagic / `__versions` CRC-vs-
+`Module.symvers` / CFI verification. It never uses `sudo` and never strips
 `.BTF`.
 
 ## Why macOS is harder than Linux CI

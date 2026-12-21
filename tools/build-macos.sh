@@ -51,6 +51,19 @@ if [ "$OS" != Darwin ]; then
   exit 1
 fi
 case "$ARCH" in arm64|x86_64) ;; *) warn "untested arch: $ARCH" ;; esac
+# AOSP Darwin clang r383902b is an x86_64 binary (no arm64 host build
+# in that era): on Apple Silicon it needs Rosetta 2.
+if [ "$ARCH" = arm64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+  warn "Rosetta 2 not available; the x86_64 Darwin clang will not run."
+  warn "Install it with: softwareupdate --install-rosetta --agree-to-license"
+fi
+# Host tools (modpost etc.) compile with the system cc: needs the
+# Xcode Command Line Tools, and kernel scripts need python3/perl.
+if ! xcode-select -p >/dev/null 2>&1; then
+  warn "Xcode Command Line Tools not found; run: xcode-select --install"
+fi
+command -v python3 >/dev/null 2>&1 || warn "python3 not found (kernel scripts need it)"
+command -v perl >/dev/null 2>&1 || warn "perl not found (host-fix patches use it)"
 
 # ---------- 2. Homebrew + GNU tools ----------
 BREW=""
@@ -110,8 +123,12 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
     case "$ans" in y|Y|yes) "$BREW" install "${MISSING[@]}" ;;
       *) die "install manually: brew install ${MISSING[*]}" ;; esac
   fi
-  # re-exec so PATH/tool detection sees the new tools
-  [ "$DRY_RUN" = 0 ] && exec "$0" "$@"
+  # re-exec so PATH/tool detection sees the new tools (once only:
+  # if detection still reports missing after install, do not loop)
+  if [ "$DRY_RUN" = 0 ]; then
+    [ -n "${MACOS_BUILD_REEXEC:-}" ] && die "still missing after brew install: ${MISSING[*]}"
+    MACOS_BUILD_REEXEC=1 exec "$0" "$@"
+  fi
 fi
 [ -n "${MAKE:-}" ] || MAKE=make
 
@@ -132,9 +149,13 @@ check_case() {
   rm -f "$dir/.CaseTest"; say "ok: $dir is case-sensitive"; return 0
 }
 if [ "$DRY_RUN" = 1 ]; then
-  TMPD=$(mktemp -d); check_case "$TMPD" || true; rm -rf "$TMPD"
+  # check the filesystem the build would actually use, without
+  # creating anything: KERNEL_SRC if given, else the current dir
+  check_case "${KERNEL_SRC:-$PWD}" || true
 else
   check_case "$WORKDIR" || warn "continuing anyway; expect possible missing-file errors"
+  # the kernel tree itself is where case collisions corrupt files
+  [ -n "${KERNEL_SRC:-}" ] && { check_case "$KERNEL_SRC" || warn "KERNEL_SRC is case-insensitive; re-checkout on a case-sensitive volume"; }
 fi
 
 # ---------- 4. clang toolchain ----------
@@ -176,6 +197,18 @@ fi
 [ "$MODE" = symvers ] && : "${SYMVERS:?--mode=symvers needs SYMVERS (devices/<dev>/...Module.symvers)}"
 OUT_DIR=${OUT_DIR:-"$WORKDIR/out"}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}
+# make -C "$KERNEL_SRC" resolves relative M=/O=/-I paths against the
+# kernel tree, not the caller's cwd: absolutize everything first.
+abspath() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac; }
+KERNEL_SRC=$(abspath "$KERNEL_SRC"); CONFIG=$(abspath "$CONFIG")
+LKM_SRC=$(abspath "$LKM_SRC"); OUT_DIR=$(abspath "$OUT_DIR")
+WORKDIR=$(abspath "$WORKDIR")
+[ "$MODE" = symvers ] && SYMVERS=$(abspath "$SYMVERS")
+# validate before host fixes mutate the kernel tree
+[ -d "$KERNEL_SRC/scripts/mod" ] || die "KERNEL_SRC=$KERNEL_SRC has no scripts/mod (not a kernel tree?)"
+[ -f "$CONFIG" ] || die "CONFIG=$CONFIG not found"
+[ -d "$LKM_SRC" ] || die "LKM_SRC=$LKM_SRC not found"
+[ "$MODE" = symvers ] && { [ -f "$SYMVERS" ] || die "SYMVERS=$SYMVERS not found"; }
 mkdir -p "$OUT_DIR" "$WORKDIR/hostinc"
 
 # ---------- 6. host fixes (idempotent) ----------
@@ -199,7 +232,17 @@ typedef uint16_t Elf32_Half; typedef uint32_t Elf32_Word;
 typedef int32_t  Elf32_Sword; typedef uint32_t Elf32_Addr;
 typedef uint32_t Elf32_Off; typedef uint16_t Elf32_Section;
 typedef uint16_t Elf32_Versym;
+#define EI_MAG0 0
+#define EI_MAG1 1
+#define EI_MAG2 2
+#define EI_MAG3 3
+#define EI_CLASS 4
+#define EI_DATA 5
+#define EI_VERSION 6
+#define EI_OSABI 7
 #define EI_NIDENT 16
+#define ELFMAG "\177ELF"
+#define SELFMAG 4
 #define ELFMAG0 0x7f
 #define ELFMAG1 'E'
 #define ELFMAG2 'L'
@@ -215,7 +258,29 @@ typedef uint16_t Elf32_Versym;
 #define ET_EXEC 2
 #define ET_DYN 3
 #define EM_NONE 0
+#define EM_SPARC 2
+#define EM_386 3
+#define EM_MIPS 8
+#define EM_PARISC 15
+#define EM_PPC 20
+#define EM_PPC64 21
+#define EM_S390 22
+#define EM_ARM 40
+#define EM_SH 42
+#define EM_SPARCV9 43
+#define EM_IA_64 50
+#define EM_X86_64 62
+#define EM_ARCOMPACT 93
+#define EM_XTENSA 94
 #define EM_AARCH64 183
+#define EM_MICROBLAZE 189
+#define EM_ARCV2 195
+#define SHN_UNDEF 0
+#define SHN_LORESERVE 0xff00
+#define SHN_ABS 0xfff1
+#define SHN_COMMON 0xfff2
+#define SHN_XINDEX 0xffff
+#define SHN_HIRESERVE 0xffff
 #define SHT_NULL 0
 #define SHT_PROGBITS 1
 #define SHT_SYMTAB 2
@@ -224,6 +289,7 @@ typedef uint16_t Elf32_Versym;
 #define SHT_NOBITS 8
 #define SHT_REL 9
 #define SHT_DYNSYM 11
+#define SHT_SYMTAB_SHNDX 18
 #define SHF_WRITE 0x1
 #define SHF_ALLOC 0x2
 #define SHF_EXECINSTR 0x4
@@ -237,6 +303,33 @@ typedef uint16_t Elf32_Versym;
 #define STT_FILE 4
 #define STT_COMMON 5
 #define STT_GNU_IFUNC 10
+#define STT_REGISTER 13
+#define R_386_NONE 0
+#define R_386_32 1
+#define R_386_PC32 2
+#define R_SPARC_64 32
+#define R_MIPS_NONE 0
+#define R_MIPS_32 2
+#define R_MIPS_26 4
+#define R_MIPS_HI16 5
+#define R_MIPS_LO16 6
+#define R_MIPS_64 18
+#define R_PPC_ADDR32 1
+#define R_PPC64_ADDR64 38
+#define R_SH_DIR32 1
+#define R_ARM_NONE 0
+#define R_ARM_PC24 1
+#define R_ARM_ABS32 2
+#define R_ARM_THM_CALL 10
+#define R_ARM_THM_JUMP24 30
+#define R_ARM_THM_JUMP19 51
+#define R_IA64_IMM64 0x23
+#define R_390_64 22
+#define R_X86_64_NONE 0
+#define R_X86_64_64 1
+#define R_AARCH64_NONE 0
+#define R_AARCH64_ABS64 257
+#define R_AARCH64_CALL26 283
 #define ELF64_ST_BIND(i) ((i) >> 4)
 #define ELF64_ST_TYPE(i) ((i) & 0xf)
 #define ELF64_ST_INFO(b,t) (((b) << 4) + ((t) & 0xf))
@@ -346,6 +439,13 @@ MAKE_ARGS=(-C "$KERNEL_SRC" O="$OUT_DIR" ARCH=arm64
 [ -n "${LOCALVERSION:-}" ] && MAKE_ARGS+=(LOCALVERSION="$LOCALVERSION")
 
 "$MAKE" "${MAKE_ARGS[@]}" olddefconfig
+# olddefconfig silently drops symbols whose host deps are missing;
+# losing CFI/LTO/MODVERSIONS would produce a ko that cannot load.
+for cfg in CONFIG_CFI_CLANG CONFIG_LTO_CLANG CONFIG_MODVERSIONS CONFIG_KPROBES; do
+  if grep -q "^$cfg=y" "$CONFIG" && ! grep -q "^$cfg=y" "$OUT_DIR/.config"; then
+    die "$cfg=y in device config but dropped by olddefconfig (missing host dep?); refusing to build a mismatched ko"
+  fi
+done
 "$MAKE" "${MAKE_ARGS[@]}" modules_prepare
 
 if [ "$MODE" = symvers ]; then
@@ -367,7 +467,51 @@ KO=$(find "$LKM_SRC" -maxdepth 2 -name '*.ko' | head -1)
 READELF="$CLANG_DIR/bin/llvm-readelf"; NM="$CLANG_DIR/bin/llvm-nm"
 say "== result: $KO ($(stat -f%z "$KO" 2>/dev/null || stat -c%s "$KO") bytes)"
 "$READELF" -p .modinfo "$KO" 2>/dev/null | grep -E 'vermagic|version=' || true
-say "__versions entries: $("$READELF" -S "$KO" 2>/dev/null | grep -c __versions || true) section present"
+if command -v python3 >/dev/null 2>&1; then
+  SYMVERS_ARG=""; [ "$MODE" = symvers ] && SYMVERS_ARG="$SYMVERS"
+  python3 - "$KO" "$SYMVERS_ARG" <<'PYEOF' || warn "CRC verification reported problems (see above)"
+import struct, sys
+ko, symvers = sys.argv[1], sys.argv[2]
+d = open(ko, 'rb').read()
+assert d[:4] == b'\x7fELF' and d[4] == 2, 'not ELF64'
+e_shoff, = struct.unpack_from('<Q', d, 0x28)
+e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHH', d, 0x3a)
+secs = []
+for i in range(e_shnum):
+    off = e_shoff + i * e_shentsize
+    name, typ = struct.unpack_from('<II', d, off)
+    offset, size = struct.unpack_from('<QQ', d, off + 24)
+    secs.append((name, offset, size))
+strtab_off = secs[e_shstrndx][1]
+def secname(n):
+    end = d.index(b'\0', strtab_off + n)
+    return d[strtab_off + n:end].decode()
+ver = None
+for name, offset, size in secs:
+    if secname(name) == '__versions':
+        ver = (offset, size)
+if not ver:
+    print('__versions: section absent'); sys.exit(1)
+entries = {}
+for i in range(ver[1] // 64):
+    crc, = struct.unpack_from('<Q', d, ver[0] + i * 64)
+    nm = d[ver[0] + i * 64 + 8: ver[0] + i * 64 + 64].split(b'\0')[0].decode()
+    entries[nm] = crc & 0xffffffff
+print(f'__versions entries: {len(entries)}')
+if symvers:
+    ref = {}
+    for line in open(symvers):
+        f = line.split()
+        if len(f) >= 2:
+            ref[f[1]] = int(f[0], 16)
+    bad = [(n, c, ref.get(n)) for n, c in entries.items() if ref.get(n) != c]
+    if bad:
+        for n, c, r in bad:
+            print(f'CRC mismatch: {n} ko=0x{c:08x} symvers={r if r is None else hex(r)}')
+        sys.exit(1)
+    print(f'CRC check: {len(entries)}/{len(entries)} match {symvers}')
+PYEOF
+fi
 if "$NM" "$KO" 2>/dev/null | grep -q ' __cfi_check$'; then
   say "CFI: __cfi_check defined, .cfi_jt symbols: $("$NM" "$KO" | grep -c '\.cfi_jt' || true)"
 else
