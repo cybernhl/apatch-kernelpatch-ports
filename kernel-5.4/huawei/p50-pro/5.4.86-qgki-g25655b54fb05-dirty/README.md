@@ -56,6 +56,8 @@ Substitute used by [`../apatch/build.sh`](../apatch/build.sh):
 
 ## Built module
 
+Reference local build (`bin/` is kept empty in the repo; download the CI-built `.ko` from the GitHub Actions artifact):
+
 - `bin/huawei-p50-pro-5.4.86-qgki-kernelpatch.ko`, 2,154,872 bytes,
   SHA256 `3bef5f91b1c20cfc4d5659ef79633404cd9be2f7f7841dbeff841fb9985b61a5`
 - vermagic `5.4.86-qgki-g25655b54fb05-dirty SMP preempt mod_unload modversions aarch64`

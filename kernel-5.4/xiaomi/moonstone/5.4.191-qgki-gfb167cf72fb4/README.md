@@ -51,6 +51,8 @@ Substitute used by [`../apatch/build.sh`](../apatch/build.sh):
 
 ## Built module
 
+Reference local build (`bin/` is kept empty in the repo; download the CI-built `.ko` from the GitHub Actions artifact):
+
 - `bin/xiaomi-moonstone-5.4.191-qgki-kernelpatch.ko`, 2,051,896 bytes,
   SHA256 `d5e67207ccf4a0f566e5f9d1443c35d28f363a2a53d82ebad9213588d948b0d0`
 - vermagic `5.4.191-qgki-gfb167cf72fb4 SMP preempt mod_unload modversions aarch64`

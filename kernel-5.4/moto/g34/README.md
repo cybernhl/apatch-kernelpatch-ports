@@ -130,6 +130,7 @@ Real-device loading of `kernelpatch.ko` itself is still unverified.
 bash apatch/build.sh                              # 5.4.274-moto-00501
 TARGET=5.4.254-moto-00509 bash apatch/build.sh    # second device
 TARGET=5.4.254-moto-00513 bash apatch/build.sh    # boot.img build
+TARGET=5.4.249-moto-00499 bash apatch/build.sh    # boot.img build
 # legacy aliases: TARGET=5.4.274 / TARGET=5.4.254 (00501 / 00509)
 ```
 
@@ -145,10 +146,11 @@ avoided; this tree has no `vmlinux_prereq` target), then builds the full
 LKM object set including `kpm/` — nothing is pruned.
 
 Output: `apatch/.work-<target>/moto-g34-<target>-kernelpatch.ko`.
-Prebuilt copies are committed in each variant's `bin/` (named with the
-moto build number so variants cannot be mixed up); CI rebuilds fresh
-and uploads each `.ko` at the root of its artifact zip with
-`patches/` alongside.
+Each variant's `bin/` is where a local build writes its `.ko` (named
+with the moto build number so variants cannot be mixed up); `bin/` is
+kept empty in the repo. CI rebuilds fresh and uploads each `.ko` at the
+root of its artifact zip with `patches/` alongside — download the
+artifact to get the CI-built `.ko`.
 
 ## Patches (one-line reasons; full audit in `apatch/patches/README.md`)
 

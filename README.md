@@ -29,18 +29,19 @@ Notes on the two 5.4.254 builds: `00509` and `00513` are different
 vendor builds of the same 5.4.254 base. Their symbol CRCs are
 identical (proven against both `boot.img` kernels since 2026-12-21), but
 kernelrelease — and therefore module vermagic — differs, so the two
-`.ko` files are **not interchangeable**: each variant directory holds
-its own prebuilt `.ko` named with the moto build number.
+`.ko` files are **not interchangeable**: each variant's `.ko` is named
+with the moto build number so variants cannot be mixed up.
 
-Prebuilt `.ko` files are committed in each variant's `bin/` for
-convenience (Pixel 3, the three Moto G34 variants, HONOR X9a, the two Sony variants,
-HUAWEI P50 Pro, veux and moonstone); CI rebuilds
-every target from source regardless.
+`bin/` in each variant directory is where a **local build** writes its
+`.ko` output; it is kept empty in the repo (no `.ko` is committed).
+For CI builds, download the `.ko` from the GitHub Actions **artifact**
+of the corresponding job (the `.ko` is at the root of the artifact zip,
+with `patches/` alongside).
 
 HONOR X9a is planned as two targets: the 7.1.0.227 firmware kernel
 `5.4.233-qgki-g6a3d793a5c92` and the 7.1.0.337 device kernel
-`5.4.274-qgki-g6bced53b6b8b` (the row above; its prebuilt `.ko` and CI job
-already exist, CRCs still unproven). Device config for the 7.1.0.337 build was
+`5.4.274-qgki-g6bced53b6b8b` (the row above; its CI job
+already exists, CRCs still unproven). Device config for the 7.1.0.337 build was
 provided 2026-12-21 and is now the build input (CRCs still unproven);
 no 5.4.233 build exists yet.
 
@@ -52,8 +53,8 @@ no 5.4.233 build exists yet.
 ├── devices/                           # per-device evidence: config, vermagic.txt, Module.symvers
 │   ├── oppo-a5/                       # CI config (vanilla-derived), vermagic, symvers
 │   ├── pixel3/                        # b1c1_defconfig, factory IKCONFIG, vermagic, symvers
-│   ├── moto-g34/                      # fogos config dump, vermagic, symvers x2 variants
-│   ├── honor-x9a/                     # QGKI substitute config, vermagic, symvers (unproven)
+│   ├── moto-g34/                      # fogos config dump, vermagic, symvers x4 variants
+│   ├── honor-x9a/                     # 337 device config dump, vermagic, symvers (unproven)
 │   ├── sony-xperia-5-iii/             # QGKI substitute config, vermagic, symvers (unproven)
 │   ├── sony-xperia-10-v/              # QGKI substitute config, vermagic, symvers (unproven)
 │   ├── huawei-p50-pro/                # QGKI substitute config, vermagic, symvers (unproven)
@@ -62,36 +63,37 @@ no 5.4.233 build exists yet.
 │   └── redmi-12c/                     # sunstone-5.4.233-config (config only, no port yet)
 ├── kernel-4.9/
 │   ├── oppo-a5-4.9.82/                # reference port (patches + build.sh)
-│   └── pixel3-4.9.185/                # Pixel 3 port, bin/ prebuilt .ko
+│   └── pixel3-4.9.185/                # Pixel 3 port (bin/ = local build output)
 ├── kernel-5.4/
 │   ├── honor/
 │   │   └── x9a/
-│   │       ├── 5.4.274-qgki-g6bced53b6b8b/   # variant README + bin/
+│   │       ├── 5.4.274-qgki-g6bced53b6b8b/   # variant README (bin/ = local build output)
 │   │       └── apatch/                # build.sh + patches
 │   ├── sony/
 │   │   ├── apatch/                    # shared build.sh + patches (both Sony targets)
 │   │   ├── xperia-5-iii/
-│   │   │   └── 5.4.210-qgki-g55a0c74ba38a/   # variant README + bin/
+│   │   │   └── 5.4.210-qgki-g55a0c74ba38a/   # variant README (bin/ = local build output)
 │   │   └── xperia-10-v/
-│   │       └── 5.4.295-qgki-g1da550e1d37c/   # variant README + bin/
+│   │       └── 5.4.295-qgki-g1da550e1d37c/   # variant README (bin/ = local build output)
 │   ├── huawei/
 │   │   └── p50-pro/
-│   │       ├── 5.4.86-qgki-g25655b54fb05-dirty/   # variant README + bin/
+│   │       ├── 5.4.86-qgki-g25655b54fb05-dirty/   # variant README (bin/ = local build output)
 │   │       └── apatch/                # build.sh + patches
 │   ├── xiaomi/
 │   │   ├── veux/
-│   │   │   ├── 5.4.274-qgki-g82179e362f33/   # variant README + bin/
+│   │   │   ├── 5.4.274-qgki-g82179e362f33/   # variant README (bin/ = local build output)
 │   │   │   └── apatch/                # build.sh + patches
 │   │   └── moonstone/
-│   │       ├── 5.4.191-qgki-gfb167cf72fb4/   # variant README + bin/
+│   │       ├── 5.4.191-qgki-gfb167cf72fb4/   # variant README (bin/ = local build output)
 │   │       └── apatch/                # build.sh + patches
 │   └── moto/
 │       ├── README.md                  # Moto index
 │       ├── g34/
 │       │   ├── README.md              # shared evidence record
-│       │   ├── 5.4.274-moto-00501-g81277149b75b/   # variant README + bin/
-│       │   ├── 5.4.254-moto-00509-g37ced30109f0/   # variant README + bin/
-│       │   ├── 5.4.254-moto-00513-g0ce9abe20871/   # variant README + bin/
+│       │   ├── 5.4.274-moto-00501-g81277149b75b/   # variant README (bin/ = local build output)
+│       │   ├── 5.4.254-moto-00509-g37ced30109f0/   # variant README (bin/ = local build output)
+│       │   ├── 5.4.254-moto-00513-g0ce9abe20871/   # variant README (bin/ = local build output)
+│       │   ├── 5.4.249-moto-00499-gf626da1d0f69/   # variant README (bin/ = local build output)
 │       │   └── apatch/                # shared build.sh + patches (all G34 variants)
 │       └── g55/                       # reserved placeholder
 └── tools/
@@ -102,13 +104,13 @@ no 5.4.233 build exists yet.
 
 Workflow: [`.github/workflows/build-lkms.yml`](.github/workflows/build-lkms.yml),
 triggered on push to `master`, `v*` tags, pull requests to `master`,
-and `workflow_dispatch`. Eleven jobs:
+and `workflow_dispatch`. Twelve jobs:
 
 | Job | Artifact |
 |---|---|
 | `build-oppo-a5` | `kernelpatch-oppo-a5-4.9.82-ko` |
 | `build-pixel3` | `kernelpatch-pixel3-4.9.185-ko` |
-| `build-moto-g34` × 3 matrix targets | `moto-g34-<target>-kernelpatch-ko` |
+| `build-moto-g34` × 4 matrix targets | `moto-g34-<target>-kernelpatch-ko` |
 | `build-honor-x9a` | `honor-x9a-5.4.274-qgki-kernelpatch-ko` |
 | `build-sony` × 2 matrix targets | `sony-<target>-kernelpatch-ko` |
 | `build-huawei-p50-pro` | `huawei-p50-pro-5.4.86-qgki-kernelpatch-ko` |
@@ -138,8 +140,9 @@ bash kernel-4.9/pixel3-4.9.185/apatch/build.sh /tmp/pixel3-kp49
 bash kernel-5.4/moto/g34/apatch/build.sh                                # 5.4.274-moto-00501
 TARGET=5.4.254-moto-00509 bash kernel-5.4/moto/g34/apatch/build.sh
 TARGET=5.4.254-moto-00513 bash kernel-5.4/moto/g34/apatch/build.sh
+TARGET=5.4.249-moto-00499 bash kernel-5.4/moto/g34/apatch/build.sh
 
-# HONOR X9a (substitute holi tree + QGKI merge config, clang r383902b1)
+# HONOR X9a (substitute holi tree + 7.1.0.337 device config, clang r383902b1)
 bash kernel-5.4/honor/x9a/apatch/build.sh
 
 # Sony Xperia 5 III / 10 V (substitute QGKI trees, clang r383902b1)

@@ -36,6 +36,8 @@ Substitute used by [`../apatch/build.sh`](../apatch/build.sh):
 
 ## Built module
 
+Reference local build (`bin/` is kept empty in the repo; download the CI-built `.ko` from the GitHub Actions artifact):
+
 - `bin/xiaomi-veux-5.4.274-qgki-kernelpatch.ko`, 2,069,192 bytes,
   SHA256 `c8b00957fe98080e49fd93f862e2aa901d1fdb13c51d30ff268857d3f910f769`
 - vermagic `5.4.274-qgki-g82179e362f33 SMP preempt mod_unload modversions aarch64`

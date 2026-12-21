@@ -36,6 +36,8 @@ Substitute used by [`../apatch/build.sh`](../apatch/build.sh):
 
 ## Built module
 
+Reference local build (`bin/` is kept empty in the repo; download the CI-built `.ko` from the GitHub Actions artifact):
+
 - `bin/honor-x9a-5.4.274-qgki-kernelpatch.ko`, 2,044,808 bytes,
   SHA256 `f898b225f3f25d00c67068870b26172a42bf964431e821ad42f60223507ec548`
 - vermagic `5.4.274-qgki-g6bced53b6b8b SMP preempt mod_unload modversions aarch64`

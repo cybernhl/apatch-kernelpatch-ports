@@ -8,7 +8,7 @@ evidence record: [`../README.md`](../README.md) and
   `motorola/fogos_gn/fogos:14/U1UGS34.23-82-4-5/97ccf-085bc:user/release-keys`
 - Build: `TARGET=5.4.254-moto-00509 bash ../apatch/build.sh`
   (legacy alias `TARGET=5.4.254`)
-- Prebuilt: `bin/moto-g34-5.4.254-moto-00509-kernelpatch.ko`,
+- Local build output (`bin/` kept empty in repo; CI `.ko` from the Actions artifact): `bin/moto-g34-5.4.254-moto-00509-kernelpatch.ko`,
   vermagic `5.4.254-moto-00509-g37ced30109f0 SMP preempt mod_unload
   modversions aarch64`, SHA256
   `512bebe5ffcdce6ade9191c9531a84a2e17f6355d109ce8091a84f9d5d34f6ee`

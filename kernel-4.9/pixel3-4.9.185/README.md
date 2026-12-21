@@ -70,11 +70,12 @@ The only undefined symbols are normal kernel exports.
 
 See `apatch/build.sh` for the reproducible build steps.
 
-Prebuilt module committed for convenience (same convention as Moto G34):
+Local build output (same convention as Moto G34; `bin/` is kept empty
+in the repo, no `.ko` is committed):
 `bin/pixel3-blueline-4.9.185-kernelpatch.ko`,
-sha256 `fda0f59b671963f1cf7881cc7d161c5164a934d3a4490abecd16748b87c753fb`.
-CI rebuilds `bin/kernelpatch.ko` from source and uploads it as the
-`kernelpatch-pixel3-4.9.185-ko` artifact. Real-device loading
+sha256 `fda0f59b671963f1cf7881cc7d161c5164a934d3a4490abecd16748b87c753fb`
+(reference build). CI rebuilds from source and uploads the `.ko` as the
+`kernelpatch-pixel3-4.9.185-ko` artifact — download it from there. Real-device loading
 verification is still pending.
 
 ## Verification

@@ -7,7 +7,7 @@ patches and full evidence record: [`../README.md`](../README.md) and
 [`../apatch/patches/README.md`](../apatch/patches/README.md).
 
 - Build: `TARGET=5.4.254-moto-00513 bash ../apatch/build.sh`
-- Prebuilt: `bin/moto-g34-5.4.254-moto-00513-kernelpatch.ko`,
+- Local build output (`bin/` kept empty in repo; CI `.ko` from the Actions artifact): `bin/moto-g34-5.4.254-moto-00513-kernelpatch.ko`,
   vermagic `5.4.254-moto-00513-g0ce9abe20871 SMP preempt mod_unload
   modversions aarch64`, SHA256
   `391dda0f619f68a01e5e96b65f0fc5fa3a0a9ed5b500283c68e3d663e6005b17`

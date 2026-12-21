@@ -42,6 +42,8 @@ Substitute used by [`../../apatch/build.sh`](../../apatch/build.sh)
 
 ## Built module
 
+Reference local build (`bin/` is kept empty in the repo; download the CI-built `.ko` from the GitHub Actions artifact):
+
 - `bin/sony-xperia-5-iii-5.4.210-qgki-kernelpatch.ko`, 2,065,608
   bytes, SHA256
   `24efc27bfdd9805d49cef2268e32f6ad6f46b4f465bfd13c7e9031369a2c3fc1`
