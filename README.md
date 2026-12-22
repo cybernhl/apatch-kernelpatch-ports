@@ -44,8 +44,12 @@ HONOR X9a is planned as two targets: the 7.1.0.227 firmware kernel
 `5.4.233-qgki-g6a3d793a5c92` and the 7.1.0.337 device kernel
 `5.4.274-qgki-g6bced53b6b8b` (the row above; its CI job
 already exists, CRCs still unproven). Device config for the 7.1.0.337 build was
-provided 2026-12-21 and is now the build input (CRCs still unproven);
-no 5.4.233 build exists yet.
+provided 2026-12-21 and is now the build input (CRCs still unproven).
+No 5.4.233 build exists yet, but its firmware evidence (IKCONFIG and
+the full stock `__kcrctab` CRC table, `module_layout 0xb5db1659`) is
+in [`devices/honor-x9a/`](devices/honor-x9a/README.md), so a future
+233 build can be CRC-proven; those values must not be applied to the
+5.4.274 build.
 
 ## Directory structure
 
@@ -268,8 +272,11 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
 - **HONOR X9a 5G**: [`devices/honor-x9a/`](devices/honor-x9a/) —
   real device `/proc/config.gz` dump (7.1.0.337, supplied
   2026-12-21), `vermagic.txt`, and reconstructed `Module.symvers`
-  from substitute tree + device config; CRCs still unproven against
-  the real HONOR kernel.
+  from substitute tree + device config; 337 CRCs still unproven
+  against the real HONOR kernel. Also the 7.1.0.227 firmware
+  (5.4.233) IKCONFIG and full stock `__kcrctab` CRC table extracted
+  from its `boot.img` — direct evidence for a future 233 build, not
+  applicable to 274.
 - **Sony Xperia 5 III / 10 V**: [`devices/sony-xperia-5-iii/`](devices/sony-xperia-5-iii/)
   and [`devices/sony-xperia-10-v/`](devices/sony-xperia-10-v/) —
   substitute QGKI-merge configs (not device dumps), `vermagic.txt`,
