@@ -1,6 +1,8 @@
+diff --git a/lkm/infra/patch_memory.c b/lkm/infra/patch_memory.c
+index fe58d55..29c0168 100644
 --- a/lkm/infra/patch_memory.c
 +++ b/lkm/infra/patch_memory.c
-@@ -106,7 +106,13 @@
+@@ -125,7 +125,13 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
  	pmd = pmd_offset(pud, addr);
  #if defined(pmd_leaf)
  	if (pmd_leaf(*pmd))

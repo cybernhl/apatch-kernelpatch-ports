@@ -1,42 +1,42 @@
 From 72e625ad17d4e7e0f2866cdb2e79fc67b7dc11aa Mon Sep 17 00:00:00 2001
 From: apatch-kernelpatch-ports <ports@localhost>
 Date: Tue, 15 Dec 2026 03:07:48 +0000
-Subject: [PATCH 2/3] kp54: supercall auth, package-config reload, soft SELinux
+Subject: [PATCH 2/5] kp54: package-config reload, soft SELinux
  domain
 
 Semantics carried from the OPPO A5 4.9 port (0001), version-independent:
-- kpscauth: allow su uids SUPERCALL_AP_LOAD_PACKAGE_CONFIG
 - dispatch: handle SUPERCALL_AP_LOAD_PACKAGE_CONFIG via kp_su_load_config()
 - sucompat: clear the allowlist (re-arming root/shell baseline) before a
   package_config reload, so revoked uids do not keep root for the boot
 - accctl: SELinux translabel failure is soft; commit uid/caps with the
   original domain instead of aborting creds (magisk domain may not be
   injected yet)
----
- kernel/include/kpscauth.h |  1 +
- lkm/supercall/accctl.c    | 12 +++++++-----
- lkm/supercall/dispatch.c  |  3 +++
- lkm/supercall/sucompat.c  | 24 ++++++++++++++++++++++++
- 4 files changed, 35 insertions(+), 5 deletions(-)
 
-diff --git a/kernel/include/kpscauth.h b/kernel/include/kpscauth.h
-index e69ce2e..c983c61 100644
---- a/kernel/include/kpscauth.h
-+++ b/kernel/include/kpscauth.h
-@@ -14,6 +14,7 @@ static inline int kp_supercall_allowed_for_su(long command)
-     case SUPERCALL_SU_PROFILE: /* dispatch must restrict this to the caller's uid */
-     case SUPERCALL_SU_GET_PATH:
-     case SUPERCALL_SU_GET_SAFEMODE:
-+    case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
-         return 1;
-     default:
-         return 0;
+Rebased onto KernelPatch 0.14.0 (48c21d7): upstream reverted the
+kpscauth su whitelist entirely (kernel/include/kpscauth.h deleted;
+any su-allowed uid may now issue any supercall), so the kpscauth hunk
+is dropped as obsolete -- SUPERCALL_AP_LOAD_PACKAGE_CONFIG is already
+reachable by su uids upstream. Dispatch case, allowlist-clearing
+reload and soft SELinux domain are kept.
+---
+ lkm/supercall/accctl.c   | 17 ++++++++++-------
+ lkm/supercall/dispatch.c |  3 +++
+ lkm/supercall/sucompat.c | 24 ++++++++++++++++++++++++
+ 3 files changed, 37 insertions(+), 7 deletions(-)
+
 diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
-index 986be36..bec80c1 100644
+index 5f232f0..f43004a 100644
 --- a/lkm/supercall/accctl.c
 +++ b/lkm/supercall/accctl.c
-@@ -123,11 +123,13 @@ static int commit_common_su(uid_t to_uid, const char *sctx)
- 	 * domain instead of committing an untranslabelled root. */
+@@ -174,15 +174,18 @@ static int commit_common_su(uid_t to_uid, const char *sctx)
+ 	/* Translabel to sctx (e.g. u:r:magisk:s0 / u:r:kp:s0). Without this the
+ 	 * granted process keeps its untrusted_app SELinux domain while running as
+ 	 * uid 0 with all caps — Android blocks it and the app fails to open. If
+-	 * translabel fails, abort the creds so the caller falls back to another
+-	 * domain instead of committing an untranslabelled root. */
++	 * translabel fails, still commit uid/caps with the original domain
++	 * (soft failure below): the magisk domain may not be injected yet, and
++	 * root must not be lost with it. */
  	if (sctx && sctx[0]) {
  		int rc = kp_selinux_set_cred_context(new, sctx);
 -		if (rc) {
@@ -55,7 +55,7 @@ index 986be36..bec80c1 100644
  
  	commit_creds(new);
 diff --git a/lkm/supercall/dispatch.c b/lkm/supercall/dispatch.c
-index 82b5e94..6360e7d 100644
+index 749fe1a..8aeb7d8 100644
 --- a/lkm/supercall/dispatch.c
 +++ b/lkm/supercall/dispatch.c
 @@ -6,6 +6,7 @@
@@ -76,7 +76,7 @@ index 82b5e94..6360e7d 100644
  		return kp_su_reset_path_sc((const char __user *)a1);
  
 diff --git a/lkm/supercall/sucompat.c b/lkm/supercall/sucompat.c
-index ba9ad4a..3cc3941 100644
+index 6cf2aa2..ca51d1d 100644
 --- a/lkm/supercall/sucompat.c
 +++ b/lkm/supercall/sucompat.c
 @@ -244,6 +244,29 @@ static char *kp_parse_csv_field(char **line_ptr)
@@ -117,6 +117,4 @@ index ba9ad4a..3cc3941 100644
  	line_start = content;
  	while (line_start < content + len) {
  		char *line_end = line_start;
--- 
-2.43.0
 

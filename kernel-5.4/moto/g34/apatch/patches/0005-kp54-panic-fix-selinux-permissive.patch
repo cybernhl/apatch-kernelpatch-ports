@@ -16,26 +16,38 @@ Subject: [PATCH 5/5] kp54: fix init panics, CFI-safe getname redirect, selinux p
   tripped cross-DSO CFI __cfi_slowpath on this kernel; redirect by
   overwriting fn->name in place when the target is not longer than the
   matched name (avoiding allocation and CFI indirect call).
-- supercall: add SUPERCALL_SELINUX_PERMISSIVE (0x1113) whitelisted for
-  su-allowed uids; accctl resolves selinux_state and clears enforcing
+- supercall: add SUPERCALL_SELINUX_PERMISSIVE (0x1113); accctl
+  resolves selinux_state and clears enforcing
   so the init-domain bootstrap can keep writing marker files after apd
   late-load restores enforcing.
 - kp_trace: append early-boot breadcrumb trace lines to
   /data/user_de/0/df.root/kp_trace.txt across init/hooks/KPM for
   localizing panics.
+
+Rebased onto KernelPatch 0.14.0 (48c21d7): the kpscauth whitelist
+hunk is dropped (upstream deleted kpscauth.h and the su whitelist;
+SUPERCALL_SELINUX_PERMISSIVE is reachable by manager/su-allowed uids
+through the upstream gate, SUPERCALL_MAX=0x1200). Upstream inline-asm
+cache maintenance is kept; the duplicate trampoline memset after
+set_memory_x is dropped (upstream now memsets before making the page
+executable). All other panic-fix/permissive semantics unchanged.
 ---
-diff --git a/kernel/include/kpscauth.h b/kernel/include/kpscauth.h
-index c983c61..6b2d9be 100644
---- a/kernel/include/kpscauth.h
-+++ b/kernel/include/kpscauth.h
-@@ -15,6 +15,7 @@ static inline int kp_supercall_allowed_for_su(long command)
-     case SUPERCALL_SU_GET_PATH:
-     case SUPERCALL_SU_GET_SAFEMODE:
-     case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
-+    case SUPERCALL_SELINUX_PERMISSIVE:
-         return 1;
-     default:
-         return 0;
+ kernel/patch/include/uapi/scdefs.h |   2 +
+ lkm/core/init.c                    |  17 +++++
+ lkm/hook/hook_runtime.c            |   3 +
+ lkm/include/kp_trace.h             |  32 ++++++++
+ lkm/infra/patch_memory.c           | 113 ++++++++++++++++++++++++-----
+ lkm/infra/secpass.c                |   7 ++
+ lkm/infra/syscall_table.c          |   3 +
+ lkm/kpm/module.c                   |  18 ++++-
+ lkm/kpm/symbols.c                  |   6 ++
+ lkm/supercall/accctl.c             |  24 ++++++
+ lkm/supercall/accctl.h             |   5 ++
+ lkm/supercall/dispatch.c           |   4 +
+ lkm/supercall/sucompat_hook.c      |  63 +++++++++-------
+ 13 files changed, 251 insertions(+), 46 deletions(-)
+ create mode 100644 lkm/include/kp_trace.h
+
 diff --git a/kernel/patch/include/uapi/scdefs.h b/kernel/patch/include/uapi/scdefs.h
 index 904e2ed..1a02dd5 100644
 --- a/kernel/patch/include/uapi/scdefs.h
@@ -146,10 +158,10 @@ index e03127e..c6b1802 100644
  	return 0;
  }
 diff --git a/lkm/hook/hook_runtime.c b/lkm/hook/hook_runtime.c
-index f0b341a..19af6da 100644
+index 4a51902..dd8d827 100644
 --- a/lkm/hook/hook_runtime.c
 +++ b/lkm/hook/hook_runtime.c
-@@ -13,6 +13,7 @@
+@@ -15,6 +15,7 @@
  #include <hook.h>
  #include "../infra/patch_memory.h"
  #include "../infra/symbol_resolver.h"
@@ -157,7 +169,7 @@ index f0b341a..19af6da 100644
  
  struct kp_hook_mem {
  	struct list_head list;
-@@ -186,9 +187,11 @@ int hotpatch(void *addrs[], uint32_t values[], int count)
+@@ -252,9 +253,11 @@ int hotpatch(void *addrs[], uint32_t values[], int count)
  						 (i - start) * sizeof(values[0]))
  				break;
  		}
@@ -208,7 +220,7 @@ index 0000000..9658795
 +#define KP_TRACE(fmt, ...) kp_trace(fmt "\n", ##__VA_ARGS__)
 +#endif
 diff --git a/lkm/infra/patch_memory.c b/lkm/infra/patch_memory.c
-index 54867a0..a868e48 100644
+index 29c0168..9c791b0 100644
 --- a/lkm/infra/patch_memory.c
 +++ b/lkm/infra/patch_memory.c
 @@ -17,13 +17,16 @@
@@ -226,9 +238,9 @@ index 54867a0..a868e48 100644
  #include "../include/kp_lkm.h"
 +#include "../include/kp_trace.h"
  
- /* Detect the dcache flush API: android13-5.10 backported dcache_clean_inval_poc,
-  * android12-5.10 still has __flush_dcache_area. Kbuild sets KP_NEW_DCACHE_FLUSH. */
-@@ -56,13 +59,17 @@
+ /* Cache maintenance is done with inline asm instead of calling the kernel's
+  * helpers (dcache_clean_inval_poc / __flush_dcache_area / caches_clean_inval_pou
+@@ -75,13 +78,17 @@ static void kp_flush_icache(unsigned long start, unsigned long end)
  typedef void (*kp_set_fixmap_t)(enum fixed_addresses idx, phys_addr_t phys,
  				pgprot_t prot);
  static kp_set_fixmap_t kp_set_fixmap_fn;
@@ -246,7 +258,7 @@ index 54867a0..a868e48 100644
  static void kp_clear_fixmap(enum fixed_addresses idx)
  {
  	kp_set_fixmap_fn(idx, 0, FIXMAP_PAGE_CLEAR);
-@@ -73,6 +80,9 @@ static void kp_clear_fixmap(enum fixed_addresses idx)
+@@ -92,6 +99,9 @@ static void kp_clear_fixmap(enum fixed_addresses idx)
   * direct kernel text alias, so we poke it through a fixmap). init_mm is cached
   * at init (not exported to modules on GKI). */
  static struct mm_struct *kp_patch_init_mm;
@@ -256,7 +268,7 @@ index 54867a0..a868e48 100644
  
  __attribute__((no_sanitize("cfi")))
  static unsigned long kp_phys_from_virt(unsigned long addr)
-@@ -84,21 +94,38 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
+@@ -103,21 +113,38 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
  	pte_t *pte;
  	struct mm_struct *mm = kp_patch_init_mm;
  
@@ -298,7 +310,7 @@ index 54867a0..a868e48 100644
  #if defined(pud_leaf)
  	if (pud_leaf(*pud))
  		return __pud_to_phys(*pud) + (addr & ~PUD_MASK);
-@@ -108,17 +135,19 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
+@@ -127,17 +154,19 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
  	if (pmd_leaf(*pmd))
  		return (__pmd_to_phys(*pmd) & PMD_MASK) + (addr & ~PMD_MASK);
  #elif defined(pmd_sect)
@@ -323,7 +335,7 @@ index 54867a0..a868e48 100644
  	return __pte_to_phys(*pte) + (addr & ~PAGE_MASK);
  }
  
-@@ -127,23 +156,53 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
+@@ -146,23 +175,53 @@ static unsigned long kp_phys_from_virt(unsigned long addr)
  __attribute__((no_sanitize("cfi")))
  static int kp_patch_data(void *dst, const void *src, size_t len)
  {
@@ -386,11 +398,14 @@ index 54867a0..a868e48 100644
  	return ret;
  }
  
-@@ -153,12 +212,25 @@ int kp_patch_memory_init(void)
+@@ -172,14 +231,28 @@ int kp_patch_memory_init(void)
  	 * but its stop_machine/struct-layout mismatch panics on some GKI builds.
  	 * Text and data are now both patched through the fixmap poke
- 	 * (kp_patch_data) + manual cache flush, so no kernel helper is needed. */
+ 	 * (kp_patch_data) + inline-asm cache maintenance. On 5.4 vendor kernels
+-	 * __set_fixmap itself is not exported, so resolve it by name (above). */
 -	kp_set_fixmap_fn = (kp_set_fixmap_t)kp_resolve_symbol_variant("__set_fixmap");
++	 * __set_fixmap itself is not exported; resolve the exact symbol by name
++	 * (the .cfi_jt variant entered a wrong trampoline and panicked). */
 +	kp_set_fixmap_fn = (kp_set_fixmap_t)kp_resolve_symbol("__set_fixmap");
 +	kp_patch_insn_fn =
 +		(kp_patch_insn_t)kp_resolve_symbol("aarch64_insn_patch_text_nosync");
@@ -399,6 +414,7 @@ index 54867a0..a868e48 100644
 +		 kp_set_fixmap_fn, kp_patch_insn_fn, kp_kimg_etext);
  	if (!kp_set_fixmap_fn)
  		logkw("failed to resolve __set_fixmap; data (sys_call_table) patch disabled\n");
+-	logki("patch memory ready (fixmap poke; inline dcache/icache maintenance)\n");
  	kp_patch_init_mm = (struct mm_struct *)kp_resolve_symbol("init_mm");
  	if (!kp_patch_init_mm)
  		logkw("failed to resolve init_mm; data (sys_call_table) patch disabled\n");
@@ -410,22 +426,23 @@ index 54867a0..a868e48 100644
 +	logki("kimg %lx-%lx kimage_voffset=%llx init_mm=%px\n",
 +	      kp_kimg_start, kp_kimg_end, (unsigned long long)kimage_voffset,
 +	      kp_patch_init_mm);
- 	logki("patch memory ready (fixmap poke; aarch64_insn_patch_text not used)\n");
++	logki("patch memory ready (fixmap poke; inline cache maintenance)\n");
  	return 0;
  }
+ 
 diff --git a/lkm/infra/secpass.c b/lkm/infra/secpass.c
-index bf50ccd..e75c8d0 100644
+index ab4e509..bc68290 100644
 --- a/lkm/infra/secpass.c
 +++ b/lkm/infra/secpass.c
-@@ -16,6 +16,7 @@
- #include "../include/kp_lkm.h"
+@@ -17,6 +17,7 @@
+ #include "../hook/hook_runtime.h"
  #include "../infra/symbol_resolver.h"
  #include "../kpm/module.h"
 +#include "../include/kp_trace.h"
  #include <hook.h>
  
  struct pt_regs;
-@@ -133,8 +134,10 @@ int kp_bypass_kcfi(void)
+@@ -138,8 +139,10 @@ int kp_bypass_kcfi(void)
  	unsigned long addr = kp_kallsyms_lookup_name("find_check_fn");
  	if (addr) {
  		kp_find_check_fn_addr = addr;
@@ -436,7 +453,7 @@ index bf50ccd..e75c8d0 100644
  		if (rc)
  			logkw("hook find_check_fn error: %d\n", rc);
  	} else {
-@@ -144,8 +147,10 @@ int kp_bypass_kcfi(void)
+@@ -149,8 +152,10 @@ int kp_bypass_kcfi(void)
  	addr = kp_kallsyms_lookup_name("report_cfi_failure");
  	if (addr) {
  		kp_report_cfi_failure_addr = addr;
@@ -447,7 +464,7 @@ index bf50ccd..e75c8d0 100644
  		if (rc)
  			logkw("hook report_cfi_failure error: %d\n", rc);
  	}
-@@ -155,8 +160,10 @@ int kp_bypass_kcfi(void)
+@@ -160,8 +165,10 @@ int kp_bypass_kcfi(void)
  		addr = kp_kallsyms_lookup_name("__cfi_slowpath");
  	if (addr) {
  		kp_cfi_slowpath_addr = addr;
@@ -482,10 +499,10 @@ index b8abd32..85ba556 100644
  		logke("patch sys_call_table[%d] failed: %d\n", nr, ret);
  		return ret;
 diff --git a/lkm/kpm/module.c b/lkm/kpm/module.c
-index bdb3e48..a19e15a 100644
+index cb7688f..3f45f57 100644
 --- a/lkm/kpm/module.c
 +++ b/lkm/kpm/module.c
-@@ -33,6 +33,7 @@
+@@ -34,6 +34,7 @@
  
  #include "../include/kp_lkm.h"
  #include "../infra/symbol_resolver.h"
@@ -493,7 +510,7 @@ index bdb3e48..a19e15a 100644
  
  #define SZ_128M 0x08000000
  
-@@ -1107,9 +1108,11 @@ int kp_get_module_info(const char *name, char *out_info, int size)
+@@ -1189,9 +1190,11 @@ int kp_get_module_info(const char *name, char *out_info, int size)
  
  int kp_kpm_init(void)
  {
@@ -505,7 +522,7 @@ index bdb3e48..a19e15a 100644
  
  	/* module_alloc exists up to ~6.8; 6.10+ replaced it with execmem_alloc
  	 * (EXECMEM_MODULE_TEXT). None are exported to modules, but all are in
-@@ -1123,6 +1126,9 @@ int kp_kpm_init(void)
+@@ -1205,6 +1208,9 @@ int kp_kpm_init(void)
  	kp_set_memory_x = (int (*)(unsigned long, int))kp_kallsyms_lookup_name("set_memory_x");
  	kp_set_memory_nx = (int (*)(unsigned long, int))kp_kallsyms_lookup_name("set_memory_nx");
  	kp_kpm_init_mm = (struct mm_struct *)kp_kallsyms_lookup_name("init_mm");
@@ -515,7 +532,7 @@ index bdb3e48..a19e15a 100644
  	logki("kpm runtime: module_alloc=%px execmem_alloc=%px set_memory_x=%px init_mm=%px\n",
  	      kp_module_alloc, kp_execmem_alloc, kp_set_memory_x, kp_kpm_init_mm);
  
-@@ -1134,24 +1140,34 @@ int kp_kpm_init(void)
+@@ -1216,7 +1222,9 @@ int kp_kpm_init(void)
  	/* One RWX page to hold the bti-c trampoline for KPM kallsyms callbacks.
  	 * GKI 5.10+ module_alloc returns PAGE_KERNEL (NX), so make it executable
  	 * like the KPM images. */
@@ -524,6 +541,10 @@ index bdb3e48..a19e15a 100644
 +	KP_TRACE("kpm tramp=%px", kp_callback_tramp);
  	if (kp_callback_tramp) {
  		kp_callback_tramp_size = PAGE_SIZE;
+ 		/* Populate BEFORE making it executable: on 6.12+ kernels with
+@@ -1224,19 +1232,27 @@ int kp_kpm_init(void)
+ 		 * through a permission overlay and later writes would fault. */
+ 		memset(kp_callback_tramp, 0, PAGE_SIZE);
  		if (kp_set_memory_x) {
 -			int xret = kp_do_set_memory_x((unsigned long)kp_callback_tramp, 1);
 +			int xret;
@@ -537,8 +558,7 @@ index bdb3e48..a19e15a 100644
  		/* module_alloc may return PXN/NX; clear PXN/UXN/GP like KPM images */
 +		KP_TRACE("kpm clear_bti_gp...");
  		kp_clear_bti_gp((unsigned long)kp_callback_tramp, PAGE_SIZE);
-+		KP_TRACE("kpm clear_bti_gp done, memset...");
- 		memset(kp_callback_tramp, 0, PAGE_SIZE);
++		KP_TRACE("kpm clear_bti_gp done");
  	} else {
  		logkw("callback trampoline alloc failed; KPM kallsyms iteration unshielded\n");
  	}
@@ -597,10 +617,10 @@ index ae1b8dc..26a40a7 100644
  	logki("kpm stack facts: stack_in_task=%d stack_end=%d has_syscall_wrapper=%d\n",
  	      kp_kpm_stack_in_task_offset, kp_kpm_stack_end_offset,
 diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
-index bec80c1..3f1ad5f 100644
+index f43004a..a804094 100644
 --- a/lkm/supercall/accctl.c
 +++ b/lkm/supercall/accctl.c
-@@ -39,6 +39,12 @@ struct kp_lsm_blob_sizes {
+@@ -45,6 +45,12 @@ struct kp_lsm_blob_sizes {
  };
  
  static struct kp_lsm_blob_sizes *kp_selinux_blob_sizes;
@@ -611,9 +631,9 @@ index bec80c1..3f1ad5f 100644
 +};
 +static struct kp_selinux_state *kp_selinux_state;
  
- /* task_security_struct { osid, sid, ... } — RANDSTRUCT is off, so sid is the
-  * second u32 (offset 4). */
-@@ -55,9 +61,27 @@ int kp_accctl_init(void)
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+ /* 5.4 vendor: task_work_add() takes a bool notify flag (true requests
+@@ -110,9 +116,27 @@ int kp_accctl_init(void)
  		return 0;
  	}
  	logki("selinux blob sizes: lbs_cred=%d\n", kp_selinux_blob_sizes->lbs_cred);
@@ -656,7 +676,7 @@ index 749b8cf..ef3bada 100644
 +
  #endif /* _KP_LKM_ACCCTL_H_ */
 diff --git a/lkm/supercall/dispatch.c b/lkm/supercall/dispatch.c
-index 6360e7d..3c877b4 100644
+index 8aeb7d8..c5e3959 100644
 --- a/lkm/supercall/dispatch.c
 +++ b/lkm/supercall/dispatch.c
 @@ -5,6 +5,7 @@

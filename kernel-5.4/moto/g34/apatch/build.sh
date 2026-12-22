@@ -40,7 +40,11 @@ WORKDIR=${WORKDIR:-"$APATCH_DIR/.work-$TARGET"}
 JOBS=${JOBS:-3}
 
 KP_REPO=https://github.com/bmax121/KernelPatch.git
-KP_PIN=d4c88d6   # 0.13.9-19, same pin as the OPPO A5 4.9 port
+KP_PIN=48c21d7   # KernelPatch 0.14.0 tag (kp-0.14.0-moto-00501 test branch;
+                 # master and all other targets remain on d4c88d6 / 0.13.9-19.
+                 # Only the 00501 variant is trial-built on this branch --
+                 # the other Moto variants sharing this script are NOT
+                 # upgraded/tested here.)
 KERNEL_REPO=https://github.com/MotorolaMobilityLLC/kernel-msm.git
 # Android clang r383902b1 (6877366), the device compiler. The master
 # prebuilts path no longer carries it; pin the prebuilts commit.

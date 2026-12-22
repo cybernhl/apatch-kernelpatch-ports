@@ -1,7 +1,7 @@
 From 96f59a491293704c2203c875684e09bd61d082a4 Mon Sep 17 00:00:00 2001
 From: apatch-kernelpatch-ports <ports@localhost>
 Date: Tue, 15 Dec 2026 03:07:38 +0000
-Subject: [PATCH 1/3] kp54: build compat for kernel 5.4 vendor (fogos)
+Subject: [PATCH 1/5] kp54: build compat for kernel 5.4 vendor (fogos)
 
 - CONFIG_KP_54_COMPAT opt-in in Kbuild (-std=gnu11, force-include
   kp54_compat.h); no forced -DCONFIG_* defines
@@ -10,32 +10,41 @@ Subject: [PATCH 1/3] kp54: build compat for kernel 5.4 vendor (fogos)
 - kallsyms_lookup_name is not exported on Motorola 5.4: recover it via
   kprobe-by-name in symbol_resolver, route all LKM callers through
   kp_kallsyms_lookup_name()
-- patch_memory: __flush_dcache_area/__set_fixmap not exported; flush via
-  exported __flush_icache_range, resolve __set_fixmap by name
+- patch_memory: __set_fixmap not exported; resolve it by name
+  (cache flush is upstream 0.14.0 inline asm, no helper needed)
 - kpm/module.c: guard PTE_GP independently (absent on 5.4)
 - accctl: find_get_task_by_vpid not exported; use find_task_by_vpid +
   get_task_struct under RCU
+- accctl: 5.4 task_work_add takes bool notify, not the 5.10+
+  enum task_work_notify_mode (TWA_SIGNAL == true); upstream 0.14.0
+  task_su path adapted, found by trial build
+
+Rebased onto KernelPatch 0.14.0 (48c21d7) for the Moto G34 00501 test
+branch: upstream replaced the dcache/icache flush helpers with inline
+asm (kp_flush_dcache/kp_flush_icache), superseding this patch's
+__flush_icache_range macros, which are dropped; the __set_fixmap
+by-name resolution and all other 5.4 compat pieces are kept.
 ---
  lkm/Kbuild                    | 13 ++++++++
  lkm/compat_5_4/kp54_compat.h  | 35 ++++++++++++++++++++++
  lkm/core/init.c               |  5 ++++
- lkm/infra/patch_memory.c      | 37 +++++++++++++++++++++--
+ lkm/infra/patch_memory.c      | 37 +++++++++++++++++++----
  lkm/infra/secpass.c           |  9 +++---
  lkm/infra/symbol_resolver.c   | 56 ++++++++++++++++++++++++++++-------
  lkm/infra/symbol_resolver.h   |  6 ++++
  lkm/kpm/module.c              | 33 +++++++++++++--------
  lkm/kpm/symbols.c             |  6 ++--
  lkm/manager/manager.c         |  7 +++--
- lkm/supercall/accctl.c        |  8 ++++-
+ lkm/supercall/accctl.c        | 17 ++++++++++-
  lkm/supercall/sucompat_hook.c |  9 +++---
- 12 files changed, 184 insertions(+), 40 deletions(-)
+ 12 files changed, 191 insertions(+), 42 deletions(-)
  create mode 100644 lkm/compat_5_4/kp54_compat.h
 
 diff --git a/lkm/Kbuild b/lkm/Kbuild
-index 858aa33..1c010e5 100644
+index e3e175b..604acfe 100644
 --- a/lkm/Kbuild
 +++ b/lkm/Kbuild
-@@ -101,3 +101,16 @@ CFLAGS_hook/hook_engine.o += -fno-sanitize=shadow-call-stack
+@@ -93,3 +93,16 @@ CFLAGS_hook/hook_engine.o += -fno-sanitize=shadow-call-stack
  CFLAGS_hook/hook_engine.o += -mbranch-protection=bti
  
  # Keep a trailing newline so config can be appended.
@@ -107,20 +116,12 @@ index 535117f..e03127e 100644
 +MODULE_IMPORT_NS(ANDROID_GKI_VFS_EXPORT_ONLY);
 +#endif
 diff --git a/lkm/infra/patch_memory.c b/lkm/infra/patch_memory.c
-index 27d38b3..3561529 100644
+index 786a882..fe58d55 100644
 --- a/lkm/infra/patch_memory.c
 +++ b/lkm/infra/patch_memory.c
-@@ -42,10 +42,32 @@
- 		caches_clean_inval_pou(__start, (end));                                  \
- 	})
- #else
--#define kp_flush_dcache(start, sz) __flush_dcache_area((void *)(start), (sz))
-+/* 5.4 vendor: __flush_dcache_area is declared but NOT exported, while
-+ * __flush_icache_range is EXPORT_SYMBOL and does dc civac + ic ivau, which
-+ * covers the dcache clean this path needs after a fixmap poke. */
-+#define kp_flush_dcache(start, sz) __flush_icache_range((start), (start) + (sz))
- #define kp_flush_icache(start, end) __flush_icache_range((start), (end))
- #endif
+@@ -68,6 +68,25 @@ static void kp_flush_icache(unsigned long start, unsigned long end)
+ 	asm volatile("isb");
+ }
  
 +/* __set_fixmap is not exported on 5.4 vendor kernels, so the
 + * set_fixmap_offset()/clear_fixmap() macros (which call it directly) would
@@ -144,7 +145,7 @@ index 27d38b3..3561529 100644
  /* Resolve the physical address of a kernel VA through init_mm's page tables.
   * Used for the data patch path (sys_call_table is rodata, not mapped via the
   * direct kernel text alias, so we poke it through a fixmap). init_mm is cached
-@@ -105,9 +127,15 @@ static int kp_patch_data(void *dst, const void *src, size_t len)
+@@ -127,9 +146,15 @@ static int kp_patch_data(void *dst, const void *src, size_t len)
  		return -ENOENT;
  	}
  	unsigned long phy_off = phy & ~PAGE_MASK;
@@ -162,29 +163,35 @@ index 27d38b3..3561529 100644
  	if (!ret)
  		kp_flush_dcache((unsigned long)dst, len);
  	return ret;
-@@ -119,6 +147,9 @@ int kp_patch_memory_init(void)
+@@ -140,10 +165,12 @@ int kp_patch_memory_init(void)
+ 	/* aarch64_insn_patch_text() used to be resolved here for text patching,
  	 * but its stop_machine/struct-layout mismatch panics on some GKI builds.
  	 * Text and data are now both patched through the fixmap poke
- 	 * (kp_patch_data) + manual cache flush, so no kernel helper is needed. */
+-	 * (kp_patch_data) + inline-asm cache maintenance, so no kernel helper is
+-	 * needed at all. */
++	 * (kp_patch_data) + inline-asm cache maintenance. On 5.4 vendor kernels
++	 * __set_fixmap itself is not exported, so resolve it by name (above). */
 +	kp_set_fixmap_fn = (kp_set_fixmap_t)kp_resolve_symbol_variant("__set_fixmap");
 +	if (!kp_set_fixmap_fn)
 +		logkw("failed to resolve __set_fixmap; data (sys_call_table) patch disabled\n");
+ 	logki("patch memory ready (fixmap poke; inline dcache/icache maintenance)\n");
+-
  	kp_patch_init_mm = (struct mm_struct *)kp_resolve_symbol("init_mm");
  	if (!kp_patch_init_mm)
  		logkw("failed to resolve init_mm; data (sys_call_table) patch disabled\n");
 diff --git a/lkm/infra/secpass.c b/lkm/infra/secpass.c
-index 07d93a9..bf50ccd 100644
+index 79a1f41..ab4e509 100644
 --- a/lkm/infra/secpass.c
 +++ b/lkm/infra/secpass.c
-@@ -14,6 +14,7 @@
- #include <linux/types.h>
+@@ -15,6 +15,7 @@
  
  #include "../include/kp_lkm.h"
+ #include "../hook/hook_runtime.h"
 +#include "../infra/symbol_resolver.h"
  #include "../kpm/module.h"
  #include <hook.h>
  
-@@ -129,7 +130,7 @@ int kp_bypass_kcfi(void)
+@@ -134,7 +135,7 @@ int kp_bypass_kcfi(void)
  {
  	int rc = 0;
  
@@ -193,7 +200,7 @@ index 07d93a9..bf50ccd 100644
  	if (addr) {
  		kp_find_check_fn_addr = addr;
  		rc = hook((void *)addr, (void *)__replace_find_check_fn,
-@@ -140,7 +141,7 @@ int kp_bypass_kcfi(void)
+@@ -145,7 +146,7 @@ int kp_bypass_kcfi(void)
  		logkw("find_check_fn not found; KPM kallsyms CFI check unshielded\n");
  	}
  
@@ -202,7 +209,7 @@ index 07d93a9..bf50ccd 100644
  	if (addr) {
  		kp_report_cfi_failure_addr = addr;
  		rc = hook((void *)addr, (void *)__replace_report_cfi_failure,
-@@ -149,9 +150,9 @@ int kp_bypass_kcfi(void)
+@@ -154,9 +155,9 @@ int kp_bypass_kcfi(void)
  			logkw("hook report_cfi_failure error: %d\n", rc);
  	}
  
@@ -333,10 +340,10 @@ index b4626ad..b3625ad 100644
  void kp_symres_init(void);
  
 diff --git a/lkm/kpm/module.c b/lkm/kpm/module.c
-index 5abfd9c..bdb3e48 100644
+index 4870fa0..cb7688f 100644
 --- a/lkm/kpm/module.c
 +++ b/lkm/kpm/module.c
-@@ -32,6 +32,7 @@
+@@ -33,6 +33,7 @@
  #include <asm/tlbflush.h>
  
  #include "../include/kp_lkm.h"
@@ -344,7 +351,7 @@ index 5abfd9c..bdb3e48 100644
  
  #define SZ_128M 0x08000000
  
-@@ -41,11 +42,19 @@
+@@ -42,11 +43,19 @@
   * GP (bit50) enables BTI. KPM pages must have them all clear. */
  #ifndef PTE_PXN
  #define KP_LKM_PTE_PXN (1UL << 53)
@@ -366,7 +373,7 @@ index 5abfd9c..bdb3e48 100644
  #define KP_LKM_PTE_GP  PTE_GP
  #endif
  
-@@ -390,7 +399,7 @@ static int simplify_symbols(struct kp_module *mod, struct kp_load_info *info)
+@@ -472,7 +481,7 @@ static int simplify_symbols(struct kp_module *mod, struct kp_load_info *info)
  		{
  			unsigned long addr = kp_kpm_symbol_lookup(name);
  			if (!addr)
@@ -375,7 +382,7 @@ index 5abfd9c..bdb3e48 100644
  			if (!addr) {
  				logke("unknown symbol: %s\n", name);
  				if (!info->info.error_msg[0])
-@@ -1106,14 +1115,14 @@ int kp_kpm_init(void)
+@@ -1188,14 +1197,14 @@ int kp_kpm_init(void)
  	 * (EXECMEM_MODULE_TEXT). None are exported to modules, but all are in
  	 * kallsyms. kp_malloc_exec falls back module_alloc -> execmem_alloc ->
  	 * vmalloc. */
@@ -398,7 +405,7 @@ index 5abfd9c..bdb3e48 100644
  	logki("kpm runtime: module_alloc=%px execmem_alloc=%px set_memory_x=%px init_mm=%px\n",
  	      kp_module_alloc, kp_execmem_alloc, kp_set_memory_x, kp_kpm_init_mm);
  
-@@ -1142,7 +1151,7 @@ int kp_kpm_init(void)
+@@ -1227,7 +1236,7 @@ int kp_kpm_init(void)
  	}
  
  	kp_real_kallsyms_on_each_symbol =
@@ -476,12 +483,30 @@ index 9cf2f21..450bcaa 100644
  		kp_rename_hook_addr = addr;
  		kp_rename_hook_cb = kp_after_security_inode_rename;
 diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
-index 0e93f5a..986be36 100644
+index 1f26c37..5f232f0 100644
 --- a/lkm/supercall/accctl.c
 +++ b/lkm/supercall/accctl.c
-@@ -185,7 +185,13 @@ int kp_task_su(pid_t pid, uid_t to_uid, const char *sctx)
- 	const struct cred *old;
- 	struct cred *new;
+@@ -46,8 +46,17 @@ struct kp_lsm_blob_sizes {
+ 
+ static struct kp_lsm_blob_sizes *kp_selinux_blob_sizes;
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++/* 5.4 vendor: task_work_add() takes a bool notify flag (true requests
++ * prompt execution via signal, the TWA_SIGNAL semantics); the
++ * enum task_work_notify_mode form is the 5.10+ upstream assumption. */
++#define TWA_SIGNAL true
++typedef int (*kp_task_work_add_t)(struct task_struct *task, struct callback_head *work,
++				  bool notify);
++#else
+ typedef int (*kp_task_work_add_t)(struct task_struct *task, struct callback_head *work,
+ 				  enum task_work_notify_mode mode);
++#endif
+ 
+ static kp_task_work_add_t kp_task_work_add;
+ 
+@@ -269,7 +278,13 @@ int kp_task_su(pid_t pid, uid_t to_uid, const char *sctx)
+ 	if (!kp_task_work_add)
+ 		return -ENOSYS;
  
 -	task = find_get_task_by_vpid(pid);
 +	/* find_get_task_by_vpid is not exported on 5.4 vendor kernels;
@@ -529,6 +554,4 @@ index 57bcfc4..1c70d6c 100644
  	if (!addr) {
  		logki("sucompat: getname_flags not found, path-probe unavailable\n");
  		return -ENOENT;
--- 
-2.43.0
 

@@ -137,8 +137,11 @@ TARGET=5.4.249-moto-00499 bash apatch/build.sh    # boot.img build
 Host needs: `git curl make gcc python3 flex bison bc libelf-dev cpio
 xz-utils gcc-aarch64-linux-gnu` (the cross gcc prefix is only used for
 Kconfig compiler probes; compilation is clang/lld). The script fetches
-the pinned clang, kernel tree and KernelPatch `d4c88d6` (0.13.9-19, same
-pin as the OPPO port), applies `apatch/patches/000*.patch` in order with
+the pinned clang, kernel tree and KernelPatch `48c21d7` (0.14.0 tag;
+**this `kp-0.14.0-moto-00501` test branch only, trial-built for the
+00501 variant — master and every other target, including the other
+Moto variants sharing this script, remain on `d4c88d6` / 0.13.9-19
+and are not upgraded here**), applies `apatch/patches/000*.patch` in order with
 `git apply --check` (hard failure on conflict), verifies
 `kernelrelease`, compiles the vmlinux built-in archives to reconstruct
 `Module.symvers` from `.symversions` (the full ThinLTO vmlinux link is
@@ -157,16 +160,24 @@ artifact to get the CI-built `.ko`.
 - `0001-kp54-build-compat.patch` — make it compile/link on 5.4 vendor:
   `CONFIG_KP_54_COMPAT` opt-in, `fallthrough`/`copy_to_kernel_nofault`
   shims, kprobe recovery of unexported `kallsyms_lookup_name`, unexported
-  `__flush_dcache_area`/`__set_fixmap`/`find_get_task_by_vpid` workarounds,
-  upstream `PTE_GP` guard fix. No forced `-DCONFIG_*` defines.
+  `__set_fixmap`/`find_get_task_by_vpid` workarounds (cache flush is
+  upstream 0.14.0 inline asm), upstream `PTE_GP` guard fix. No forced
+  `-DCONFIG_*` defines.
 - `0002-kp54-supercall-semantics.patch` — OPPO-proven semantics, version
   independent: package-config reload supercall + allowlist clear on
   reload, SELinux translabel as soft failure (root survives a missing
   magisk domain).
 - `0003-kp54-execve-argv-semantics.patch` — OPPO 0002 two-path argv
   semantics in pt_regs form: SUPERCMD consumes protocol argv → sh; plain
-  su leaves `argv[1..]` for apd; filename swapped via `getname_kernel`,
-  never by overwriting the caller's buffer or user stack.
+  su leaves `argv[1..]` for apd; filename swapped via `getname_kernel`
+  (0005: in-place `fn->name` overwrite), never by overwriting the
+  caller's buffer or user stack.
+- `0004-kp54-pmd-sect-phys.patch` — 5.4 arm64 PMD section blocks as
+  leaves in `kp_phys_from_virt` (no `pmd_leaf()` on 5.4).
+- `0005-kp54-panic-fix-selinux-permissive.patch` — init panic fixes
+  (exact `__set_fixmap`, `aarch64_insn_patch_text_nosync` core text,
+  kimage_voffset fixmap poke, CFI-safe getname redirect),
+  `SUPERCALL_SELINUX_PERMISSIVE` (0x1113), kp_trace breadcrumbs.
 
 Each change is tagged in `apatch/patches/README.md` by source:
 OPPO-extracted semantics / upstream bug fix / 5.4-vendor discovery /
@@ -192,9 +203,33 @@ g34/
         ├── README.md     # porting work log (read this first)
         ├── 0001-kp54-build-compat.patch
         ├── 0002-kp54-supercall-semantics.patch
-        └── 0003-kp54-execve-argv-semantics.patch
+        ├── 0003-kp54-execve-argv-semantics.patch
+        ├── 0004-kp54-pmd-sect-phys.patch
+        └── 0005-kp54-panic-fix-selinux-permissive.patch
 ```
 
 The variants deliberately share one patch set and parameterised
 `build.sh` instead of copying them, so they cannot drift apart; only
 the substitute tree (274 vs 254) and `LOCALVERSION` differ per target.
+
+## KernelPatch 0.14.0 trial (kp-0.14.0-moto-00501 branch, 2026-12-22)
+
+This branch rebases `apatch/patches/0001`–`0005` onto KernelPatch
+0.14.0 (`48c21d7`) and trial-builds **only** the 00501 variant;
+master and all other targets (including the other Moto variants
+sharing this script) remain on `d4c88d6` / 0.13.9-19, not upgraded.
+Upstream changes absorbed: inline-asm cache maintenance (the
+`__flush_icache_range` workaround is gone), the kpscauth su
+whitelist reverted upstream (its hunks in 0002/0005 dropped), and
+the new task_su path adapted to 5.4's bool-notify `task_work_add`.
+Full per-patch conflict record in `apatch/patches/README.md`.
+
+Trial build (clang r383902b1, device config): vermagic exact
+`5.4.274-moto-00501-g81277149b75b SMP preempt mod_unload modversions
+aarch64`, `version=0.14.0`, 2517736 B (old 2063816 B), SHA256
+`d134792947bc99c1f88f073f05e6f61b57dbd236ff374c6e58c3802f3e878f28`,
+`__versions` 65 entries matching the device-evidence
+`devices/moto-g34/moto-g34-5.4.274-moto-00501-Module.symvers`
+65/65 (module_layout `0xfe3c41cc`), 64 undefined symbols all in
+symvers, CFI present (`__cfi_check` defined, `__cfi_slowpath`
+undefined, 39 `*.cfi_jt`). Real-device loading is still unverified.
