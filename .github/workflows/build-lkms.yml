@@ -356,6 +356,46 @@ jobs:
           path: artifact-xiaomi-moonstone-5.4.191-qgki/**
           if-no-files-found: error
 
+  build-xiaomi-sunstone:
+    name: Build Redmi 22101317C (sunstone 5.4.233-qgki) KernelPatch LKM
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make bison flex libssl-dev bc libelf-dev cpio xz-utils gcc-aarch64-linux-gnu
+
+      - name: Build KernelPatch LKM (pinned clang r383902b1, device config)
+        env:
+          WORKDIR: ${{ runner.temp }}/xiaomi-sunstone-5.4.233-qgki
+          JOBS: '4'
+        run: |
+          bash kernel-5.4/xiaomi/sunstone/apatch/build.sh
+
+      - name: Stage Artifact (ko at zip root)
+        env:
+          WORKDIR: ${{ runner.temp }}/xiaomi-sunstone-5.4.233-qgki
+        run: |
+          KO="$WORKDIR/xiaomi-sunstone-5.4.233-qgki-kernelpatch.ko"
+          test -f "$KO" || { echo "::error::missing built ko: $KO"; exit 1; }
+          STAGE="$GITHUB_WORKSPACE/artifact-xiaomi-sunstone-5.4.233-qgki"
+          mkdir -p "$STAGE/patches"
+          cp "$KO" "$STAGE/"
+          cp kernel-5.4/xiaomi/sunstone/apatch/patches/*.patch "$STAGE/patches/"
+          test -f "$STAGE/xiaomi-sunstone-5.4.233-qgki-kernelpatch.ko"
+          ls -laR "$STAGE"
+          sha256sum "$STAGE/xiaomi-sunstone-5.4.233-qgki-kernelpatch.ko"
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-sunstone-5.4.233-qgki-kernelpatch-ko
+          path: artifact-xiaomi-sunstone-5.4.233-qgki/**
+          if-no-files-found: error
+
   build-gki-5-4:
     name: Build Android GKI 5.4 (5.4.302-android12-9) KernelPatch LKM
     runs-on: ubuntu-22.04

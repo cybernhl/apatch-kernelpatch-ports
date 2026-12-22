@@ -1,0 +1,122 @@
+From 72e625ad17d4e7e0f2866cdb2e79fc67b7dc11aa Mon Sep 17 00:00:00 2001
+From: apatch-kernelpatch-ports <ports@localhost>
+Date: Tue, 15 Dec 2026 03:07:48 +0000
+Subject: [PATCH 2/3] kp54: supercall auth, package-config reload, soft SELinux
+ domain
+
+Semantics carried from the OPPO A5 4.9 port (0001), version-independent:
+- kpscauth: allow su uids SUPERCALL_AP_LOAD_PACKAGE_CONFIG
+- dispatch: handle SUPERCALL_AP_LOAD_PACKAGE_CONFIG via kp_su_load_config()
+- sucompat: clear the allowlist (re-arming root/shell baseline) before a
+  package_config reload, so revoked uids do not keep root for the boot
+- accctl: SELinux translabel failure is soft; commit uid/caps with the
+  original domain instead of aborting creds (magisk domain may not be
+  injected yet)
+---
+ kernel/include/kpscauth.h |  1 +
+ lkm/supercall/accctl.c    | 12 +++++++-----
+ lkm/supercall/dispatch.c  |  3 +++
+ lkm/supercall/sucompat.c  | 24 ++++++++++++++++++++++++
+ 4 files changed, 35 insertions(+), 5 deletions(-)
+
+diff --git a/kernel/include/kpscauth.h b/kernel/include/kpscauth.h
+index e69ce2e..c983c61 100644
+--- a/kernel/include/kpscauth.h
++++ b/kernel/include/kpscauth.h
+@@ -14,6 +14,7 @@ static inline int kp_supercall_allowed_for_su(long command)
+     case SUPERCALL_SU_PROFILE: /* dispatch must restrict this to the caller's uid */
+     case SUPERCALL_SU_GET_PATH:
+     case SUPERCALL_SU_GET_SAFEMODE:
++    case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
+         return 1;
+     default:
+         return 0;
+diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
+index 986be36..bec80c1 100644
+--- a/lkm/supercall/accctl.c
++++ b/lkm/supercall/accctl.c
+@@ -123,11 +123,13 @@ static int commit_common_su(uid_t to_uid, const char *sctx)
+ 	 * domain instead of committing an untranslabelled root. */
+ 	if (sctx && sctx[0]) {
+ 		int rc = kp_selinux_set_cred_context(new, sctx);
+-		if (rc) {
+-			logkw("selinux set context(%s) failed: %d\n", sctx, rc);
+-			abort_creds(new);
+-			return rc;
+-		}
++		if (rc)
++			/* Soft failure: keep uid/caps and the original domain.
++			 * The magisk domain may simply not be injected yet
++			 * (apd sepolicy --magisk --live); root must not depend
++			 * on it. */
++			logkw("selinux set context(%s) failed: %d, committing uid %u with original domain\n",
++			      sctx, rc, to_uid);
+ 	}
+ 
+ 	commit_creds(new);
+diff --git a/lkm/supercall/dispatch.c b/lkm/supercall/dispatch.c
+index 82b5e94..6360e7d 100644
+--- a/lkm/supercall/dispatch.c
++++ b/lkm/supercall/dispatch.c
+@@ -6,6 +6,7 @@
+  */
+ #include "dispatch.h"
+ #include "su.h"
++#include "sucompat.h"
+ 
+ #include <linux/errno.h>
+ #include <scdefs.h>
+@@ -65,6 +66,8 @@ long kp_handle_supercall(long cmd, long a1, long a2, long a3, long a4)
+ 		return kp_su_allow_uid_profile_sc((uid_t)a1, (struct su_profile __user *)a2);
+ 	case SUPERCALL_SU_GET_PATH:
+ 		return kp_su_get_path_sc((char __user *)a1, (int)a2);
++	case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
++		return kp_su_load_config();
+ 	case SUPERCALL_SU_RESET_PATH:
+ 		return kp_su_reset_path_sc((const char __user *)a1);
+ 
+diff --git a/lkm/supercall/sucompat.c b/lkm/supercall/sucompat.c
+index ba9ad4a..3cc3941 100644
+--- a/lkm/supercall/sucompat.c
++++ b/lkm/supercall/sucompat.c
+@@ -244,6 +244,29 @@ static char *kp_parse_csv_field(char **line_ptr)
+ 	return start;
+ }
+ 
++/* Drop every allowlist entry and re-arm the baseline (root + shell).
++ * The LKM allowlist lives in kstorage for the whole boot; a reload that
++ * only adds would keep revoked uids root forever. Called after the config
++ * file has been read successfully, so an unreadable file never clears. */
++static void kp_su_clear_allow_uids(void)
++{
++	long ids[128];
++	int n;
++
++	if (su_group < 0)
++		return;
++	while ((n = kp_kstorage_list_ids(su_group, ids, ARRAY_SIZE(ids), false)) > 0) {
++		int i;
++
++		for (i = 0; i < n; i++)
++			kp_kstorage_remove(su_group, ids[i]);
++		if (n < (int)ARRAY_SIZE(ids))
++			break;
++	}
++	kp_su_add_allow_uid(2000, 0, ALL_ALLOW_SCONTEXT_MAGISK);
++	kp_su_add_allow_uid(0, 0, ALL_ALLOW_SCONTEXT_MAGISK);
++}
++
+ /* Apply the package allowlist CSV "pkg,exclude,allow,uid,to_uid,sctx",
+  * mirroring kpimg's load_ap_package_config() against the LKM allowlist.
+  * Returns number of allow entries loaded, or negative error. */
+@@ -265,6 +288,7 @@ static int kp_load_package_config(void)
+ 	}
+ 
+ 	logki("loading package_config, size: %lld\n", len);
++	kp_su_clear_allow_uids();
+ 	line_start = content;
+ 	while (line_start < content + len) {
+ 		char *line_end = line_start;
+-- 
+2.43.0
+

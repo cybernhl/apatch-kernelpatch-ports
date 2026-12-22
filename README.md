@@ -24,6 +24,7 @@
 | HUAWEI P50 Pro (`JAD-AL80`, SM8350/lahaina) | `5.4.86-qgki-g25655b54fb05-dirty` | [`kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/`](kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/README.md) | `build-huawei-p50-pro` | **Unproven**: HUAWEI source unpublished, no device config dump; OnePlusOSS SM8350 5.4.86 lahaina tree + QGKI merge config, `module_layout 0x9b28d0d7` from genksyms only | Pending |
 | Redmi Note 11 Pro 5G / POCO X4 Pro 5G (`veux`, SM6375/holi) | `5.4.274-qgki-g82179e362f33` | [`kernel-5.4/xiaomi/veux/5.4.274-qgki-g82179e362f33/`](kernel-5.4/xiaomi/veux/5.4.274-qgki-g82179e362f33/README.md) | `build-xiaomi-veux` | **Unproven**: device commit unpublished, no device config dump; Motorola kernel-msm 5.4.274 holi tree + QGKI merge config, `module_layout 0xfe3c41cc` from genksyms only | Pending |
 | POCO X5 5G (`moonstone`, SM6375/holi) | `5.4.191-qgki-gfb167cf72fb4` | [`kernel-5.4/xiaomi/moonstone/5.4.191-qgki-gfb167cf72fb4/`](kernel-5.4/xiaomi/moonstone/5.4.191-qgki-gfb167cf72fb4/README.md) | `build-xiaomi-moonstone` | **Unproven**: device commit unpublished, no device config dump; MiCode `moonstone-s-oss` 5.4.191 tree + QGKI merge config, `module_layout 0x9e5a19ee` from genksyms only | Pending |
+| Redmi 22101317C (`sunstone`, holi) | `5.4.233-qgki-gfd9e0cbf9fc3` | [`kernel-5.4/xiaomi/sunstone/5.4.233-qgki-gfd9e0cbf9fc3/`](kernel-5.4/xiaomi/sunstone/5.4.233-qgki-gfd9e0cbf9fc3/README.md) | `build-xiaomi-sunstone` | Stock vendor module union (39 modules, 1,485 CRCs): `__versions` **42/42 covered match**, `module_layout 0x9e5a19ee`; 24 uncovered CRCs unproven; substitute `sunstone-u-oss` tree + real device config | Pending |
 | Android GKI 5.4 (`android12-5.4`, self-built, not a device) | `5.4.302-android12-9-g250657e3e4fa` | [`kernel-5.4/gki/5.4.302-android12-9/`](kernel-5.4/gki/5.4.302-android12-9/README.md) | `build-gki-5-4` | In-tree `android/abi_gki_aarch64.xml`: `__versions` **54/54 covered match**, symvers 4698/4698, `module_layout 0x2f279e7b`; **12 undefined symbols are non-KMI** (trimmed on real GKI, load would fail) | Pending (expected to fail on trimmed GKI; factory `-ab<buildid>` vermagic will not match) |
 | Moto G55 | — | [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md) | — | Reserved placeholder; no device evidence yet | — |
 
@@ -66,8 +67,8 @@ in [`devices/honor-x9a/`](devices/honor-x9a/README.md), so a future
 │   ├── huawei-p50-pro/                # QGKI substitute config, vermagic, symvers (unproven)
 │   ├── xiaomi-veux/                   # QGKI substitute config, vermagic, symvers (unproven)
 │   ├── xiaomi-moonstone/              # QGKI substitute config, vermagic, symvers (unproven)
+│   ├── xiaomi-sunstone/               # device config dump, vermagic, stock vendor union symvers
 │   ├── gki-5.4/                       # GKI gki_defconfig effective config, vermagic, symvers
-│   └── redmi-12c/                     # sunstone-5.4.233-config (config only, no port yet)
 ├── kernel-4.9/
 │   ├── oppo-a5-4.9.82/                # reference port (patches + build.sh)
 │   └── pixel3-4.9.185/                # Pixel 3 port (bin/ = local build output)
@@ -90,8 +91,11 @@ in [`devices/honor-x9a/`](devices/honor-x9a/README.md), so a future
 │   │   ├── veux/
 │   │   │   ├── 5.4.274-qgki-g82179e362f33/   # variant README (bin/ = local build output)
 │   │   │   └── apatch/                # build.sh + patches
-│   │   └── moonstone/
-│   │       ├── 5.4.191-qgki-gfb167cf72fb4/   # variant README (bin/ = local build output)
+│   │   ├── moonstone/
+│   │   │   ├── 5.4.191-qgki-gfb167cf72fb4/   # variant README (bin/ = local build output)
+│   │   │   └── apatch/                # build.sh + patches
+│   │   └── sunstone/
+│   │       ├── 5.4.233-qgki-gfd9e0cbf9fc3/   # variant README (bin/ = local build output)
 │   │       └── apatch/                # build.sh + patches
 │   ├── gki/
 │   │   ├── 5.4.302-android12-9/       # variant README (bin/ = local build output)
@@ -114,7 +118,7 @@ in [`devices/honor-x9a/`](devices/honor-x9a/README.md), so a future
 
 Workflow: [`.github/workflows/build-lkms.yml`](.github/workflows/build-lkms.yml),
 triggered on push to `master`, `v*` tags, pull requests to `master`,
-and `workflow_dispatch`. Thirteen jobs:
+and `workflow_dispatch`. Fourteen jobs:
 
 | Job | Artifact |
 |---|---|
@@ -126,6 +130,7 @@ and `workflow_dispatch`. Thirteen jobs:
 | `build-huawei-p50-pro` | `huawei-p50-pro-5.4.86-qgki-kernelpatch-ko` |
 | `build-xiaomi-veux` | `xiaomi-veux-5.4.274-qgki-kernelpatch-ko` |
 | `build-xiaomi-moonstone` | `xiaomi-moonstone-5.4.191-qgki-kernelpatch-ko` |
+| `build-xiaomi-sunstone` | `xiaomi-sunstone-5.4.233-qgki-kernelpatch-ko` |
 | `build-gki-5-4` | `gki-5.4.302-android12-9-kernelpatch-ko` |
 
 Moto, HONOR, Sony, HUAWEI, Xiaomi and GKI artifacts are staged so the `.ko` sits at the zip root with
@@ -160,10 +165,11 @@ bash kernel-5.4/honor/x9a/apatch/build.sh
 TARGET=xperia-5-iii bash kernel-5.4/sony/apatch/build.sh
 TARGET=xperia-10-v bash kernel-5.4/sony/apatch/build.sh
 
-# HUAWEI P50 Pro / veux / moonstone (substitute QGKI trees, clang r383902b1)
+# HUAWEI P50 Pro / veux / moonstone / sunstone (substitute trees, clang r383902b1)
 bash kernel-5.4/huawei/p50-pro/apatch/build.sh
 bash kernel-5.4/xiaomi/veux/apatch/build.sh
 bash kernel-5.4/xiaomi/moonstone/apatch/build.sh
+bash kernel-5.4/xiaomi/sunstone/apatch/build.sh   # device config + stock CRC overrides
 
 # Android GKI 5.4 (kernel/common android12-5.4, gki_defconfig, clang r416183b)
 bash kernel-5.4/gki/apatch/build.sh
@@ -207,8 +213,11 @@ from a substitute source tree:
    table and record covered/matching counts in the target README.
    Results so far: Pixel 3 57/57, Moto G34 00501 62/62, Moto G34
    00513 62/62, 00509 62/62 (direct boot.img proof since
-   2026-12-21), 00499 trial build 66/66. No CRC override is needed or applied anywhere, and the
-   `.ko` binary is never patched after building.
+   2026-12-21), 00499 trial build 66/66. Sunstone is the one target
+   where proven stock-module CRCs override genksyms in the
+   reconstructed symvers before modpost (its substitute tree is a
+   newer vendor drop); the `.ko` binary is never patched after
+   building anywhere.
 3. Where no `boot.img` is available, the union of `__versions`
    across all stock vendor modules is the fallback; symbols no stock
    module imports stay explicitly uncovered.
@@ -241,9 +250,6 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
 - **Moto G55** — [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md)
   is a placeholder. Starting the port needs device evidence:
   `uname -a`, build fingerprint, and ideally a `boot.img` link.
-- **Redmi 12C** — only a dumped config
-  ([`devices/redmi-12c/sunstone-5.4.233-config`](devices/redmi-12c/sunstone-5.4.233-config));
-  no patches, build script or CI job yet.
 
 ## Tools
 
@@ -293,8 +299,10 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
   effective `gki_defconfig` config (not a device dump), `vermagic.txt`,
   and reconstructed `Module.symvers`; CRCs checked against the in-tree
   `android/abi_gki_aarch64.xml` KMI table (see variant README).
-- **Xiaomi Redmi 12C**: [`devices/redmi-12c/`](devices/redmi-12c/) —
-  dumped `sunstone-5.4.233-config`, config only.
+- **Xiaomi sunstone (Redmi 22101317C)**:
+  [`devices/xiaomi-sunstone/`](devices/xiaomi-sunstone/) — real device
+  config dump, `vermagic.txt`, and the 1,485-CRC union of the 39 stock
+  vendor modules (not the complete `__kcrctab`).
 
 ## Contributing device kernel info (new targets)
 
