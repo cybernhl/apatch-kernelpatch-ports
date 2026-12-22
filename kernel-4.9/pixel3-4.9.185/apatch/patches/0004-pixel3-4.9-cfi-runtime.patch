@@ -1,0 +1,657 @@
+diff --git a/kernel/include/kpscauth.h b/kernel/include/kpscauth.h
+--- a/kernel/include/kpscauth.h
++++ b/kernel/include/kpscauth.h
+@@ -19,6 +19,7 @@
+      * config file — it cannot grant or revoke arbitrary uids — so it is safe
+      * for su processes. */
+     case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
++    case SUPERCALL_SELINUX_PERMISSIVE:
+         return 1;
+     default:
+         return 0;
+diff --git a/kernel/patch/include/uapi/scdefs.h b/kernel/patch/include/uapi/scdefs.h
+--- a/kernel/patch/include/uapi/scdefs.h
++++ b/kernel/patch/include/uapi/scdefs.h
+@@ -37,6 +37,11 @@
+ 
+ #define SUPERCALL_SU 0x1010
+ #define SUPERCALL_SU_TASK 0x1011 // syscall(__NR_gettid)
++
++/* DirtyFrag bootstrap compat: switch SELinux back to permissive after
++ * apd late-load writes 1 to /sys/fs/selinux/enforce and then times out on
++ * its manager restart. Allowed for su-allowlisted uids only. */
++#define SUPERCALL_SELINUX_PERMISSIVE 0x1113
+ 
+ #define SUPERCALL_KPM_LOAD 0x1020
+ #define SUPERCALL_KPM_UNLOAD 0x1021
+diff --git a/lkm/Kbuild b/lkm/Kbuild
+--- a/lkm/Kbuild
++++ b/lkm/Kbuild
+@@ -145,7 +145,23 @@
+ # The official b1c1_defconfig already sets TRACEPOINTS/EVENT_TRACING/TRACING,
+ # and leaves CONSTRUCTORS/FTRACE_MCOUNT_RECORD unset, so the autoconf.h
+ # layout is the device layout. Forcing them would shift mod->exit.
+-$(info -- KP 4.9 device compat: ENABLED (Pixel 3 official config struct module layout))
++#
++# However the device kernel was built with Android Clang 9.0.3, whose
++# scripts/gcc-goto.sh does not accept asm goto, so the kernel build lacked
++# -DCC_HAVE_ASM_GOTO and therefore HAVE_JUMP_LABEL was not defined for
++# include/linux/module.h. Its struct module is 0x300/exit, 0x308/refcnt.
++# Our NDK Clang 9.0.9 passes gcc-goto.sh and adds jump_entries (8 more bytes
++# before exit), so cleanup_module would land on mod->refcnt instead of
++# mod->exit (WARNING in module_put, [permanent], negative refcnt).
++# Undefine CC_HAVE_ASM_GOTO for Clang-CFI 4.9 kernels to match the device.
++ifeq ($(CONFIG_KP_49_NO_JUMP_LABEL),y)
++ccflags-y += -UCC_HAVE_ASM_GOTO
++else ifeq ($(CONFIG_KP_49_COMPAT),y)
++ifeq ($(CONFIG_CFI_CLANG),y)
++ccflags-y += -UCC_HAVE_ASM_GOTO
++endif
++endif
++$(info -- KP 4.9 device compat: ENABLED (Pixel 3 official config struct module layout, CFI_CLANG=$(CONFIG_CFI_CLANG)))
+ endif
+ 
+ # Keep a trailing newline so config can be appended.
+diff --git a/lkm/core/init.c b/lkm/core/init.c
+--- a/lkm/core/init.c
++++ b/lkm/core/init.c
+@@ -104,12 +104,18 @@
+ 		logkw("kpm loader init failed: %d (KPM supercalls will return -ENOSYS)\n", rc);
+ 
+ 	rc = kp_supercall_install();
+-	if (rc)
++	if (rc) {
++		kp_bypass_kcfi_exit();
+ 		return rc;
++	}
+ 
+ 	rc = kp_sucompat_hook_init();
+-	if (rc)
++	if (rc) {
++		kp_sucompat_hook_exit();
++		kp_supercall_uninstall();
++		kp_bypass_kcfi_exit();
+ 		return rc;
++	}
+ 
+ 	/* Synchronous manager scan; runs in the caller's (root) context so SELinux
+ 	 * allows reading /data. The appid may still be invalid if the manager is
+diff --git a/lkm/hook/hook_runtime.c b/lkm/hook/hook_runtime.c
+--- a/lkm/hook/hook_runtime.c
++++ b/lkm/hook/hook_runtime.c
+@@ -2,6 +2,7 @@
+ /* LKM backends required by kernel/base/hook.c. */
+ #include <linux/errno.h>
+ #include <linux/list.h>
++#include <linux/rculist.h>
+ #include <linux/mutex.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -19,6 +20,7 @@
+ 	uintptr_t origin;
+ 	enum hook_type type;
+ 	void *region;
++	size_t region_size;
+ 	union {
+ 		hook_t hook;
+ 		hook_chain_t chain;
+@@ -133,14 +135,36 @@
+ 		kfree(mem);
+ 		return NULL;
+ 	}
+-	memset(mem->region, 0, PAGE_ALIGN(size));
++	mem->region_size = PAGE_ALIGN(size);
++	memset(mem->region, 0, mem->region_size);
+ 	mem->payload = mem->region;
+ 	mem->origin = origin;
+ 	mem->type = type;
+ 	mutex_lock(&kp_hook_lock);
+-	list_add_tail(&mem->list, &kp_hook_mems);
++	list_add_tail_rcu(&mem->list, &kp_hook_mems);
+ 	mutex_unlock(&kp_hook_lock);
+ 	return mem->payload;
++}
++
++/* Lockless check used by the CFI slowpath handler, which can run in atomic
++ * context: report whether @addr lives in an LKM hook/trampoline page. */
++bool kp_hook_mem_allowed(unsigned long addr)
++{
++	struct kp_hook_mem *mem;
++	bool ok = false;
++
++	rcu_read_lock();
++	list_for_each_entry_rcu(mem, &kp_hook_mems, list) {
++		unsigned long start = (unsigned long)mem->region;
++		unsigned long end = start + mem->region_size;
++
++		if (addr >= start && addr < end) {
++			ok = true;
++			break;
++		}
++	}
++	rcu_read_unlock();
++	return ok;
+ }
+ 
+ void *hook_get_mem_from_origin(uint64_t origin)
+@@ -166,8 +190,9 @@
+ 	mutex_lock(&kp_hook_lock);
+ 	list_for_each_entry_safe(mem, tmp, &kp_hook_mems, list) {
+ 		if (mem->payload == payload) {
+-			list_del(&mem->list);
++			list_del_rcu(&mem->list);
+ 			mutex_unlock(&kp_hook_lock);
++			synchronize_rcu();
+ 			kp_hook_exec_free(mem->region);
+ 			kfree(mem);
+ 			return;
+diff --git a/lkm/hook/hook_runtime.h b/lkm/hook/hook_runtime.h
+--- a/lkm/hook/hook_runtime.h
++++ b/lkm/hook/hook_runtime.h
+@@ -3,5 +3,6 @@
+ #define _KP_LKM_HOOK_RUNTIME_H_
+ 
+ int kp_hook_runtime_init(void);
++bool kp_hook_mem_allowed(unsigned long addr);
+ 
+ #endif
+diff --git a/lkm/infra/patch_memory.c b/lkm/infra/patch_memory.c
+--- a/lkm/infra/patch_memory.c
++++ b/lkm/infra/patch_memory.c
+@@ -2,12 +2,20 @@
+ /*
+  * Copyright (C) 2023 bmax121. All Rights Reserved.
+  *
+- * arm64 read-only memory patching via the kernel's own text-patch API.
+- * aarch64_insn_patch_text_nosync() handles the rodata write + icache/dcache
+- * flush correctly (through its own fixmap / alias path) and does not take
+- * stop_machine, so calling it from a syscall/supercall context cannot deadlock
+- * with RCU/membarrier tasks on other CPUs. We patch sys_call_table[nr] (a
+- * plain 8-byte pointer) and, for KPMs, inline hooks on kernel text.
++ * arm64 read-only memory patching.
++ *
++ * Linux 4.9 (Pixel 3 blueline) takes two separate paths:
++ *   - .text: use the kernel's own aarch64_insn_patch_text(). It maps the page
++ *     through the kernel's real fixmap tables, flushes the I-cache and uses
++ *     kick_all_cpus_sync()/stop_machine() so hot functions such as
++ *     getname_flags() are never patched while another CPU executes them.
++ *     We cannot compute fix_to_virt(FIX_TEXT_POKE0) in an out-of-tree module:
++ *     the module header layout differs from the running kernel's VA layout.
++ *   - .rodata / data (sys_call_table): the kernel image's linear alias is
++ *     also remapped read-only under CONFIG_DEBUG_RODATA on this device, so
++ *     writing through __va(va - kimage_voffset) returns -EFAULT. Map the
++ *     physical page through FIX_TEXT_POKE0 (using the kernel's non-exported
++ *     __set_fixmap, resolved from kallsyms) and write through the fixmap VA.
+  */
+ #ifdef __aarch64__
+ 
+@@ -15,6 +23,7 @@
+ #include "symbol_resolver.h"
+ 
+ #include <linux/compiler.h>
++#include <linux/string.h>
+ #include <linux/types.h>
+ #include <linux/uaccess.h>
+ #include <asm/cacheflush.h>
+@@ -22,6 +31,9 @@
+ #include <asm/page.h>
+ #include <asm/pgtable.h>
+ #include <asm/barrier.h>
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++#include <asm/memory.h>
++#endif
+ 
+ #include "../include/kp_lkm.h"
+ 
+@@ -52,10 +64,104 @@
+ #define kp_flush_icache(start, end) __flush_icache_range((start), (end))
+ #endif
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++
++/* int aarch64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
++ * (arch/arm64/kernel/insn.c). Not exported on 4.9, resolve from kallsyms. */
++typedef int (*kp49_insn_patch_text_t)(void *addrs[], u32 insns[], int cnt);
++static kp49_insn_patch_text_t kp49_insn_patch_text;
++
++/* __set_fixmap(idx, phys, prot) is not exported on 4.9; resolve it through
++ * kallsyms and poke rodata/data via FIX_TEXT_POKE0 with writable protection. */
++typedef void (*kp49_set_fixmap_t)(enum fixed_addresses idx, phys_addr_t phys, pgprot_t prot);
++static kp49_set_fixmap_t kp49_set_fixmap;
++
++__attribute__((no_sanitize("cfi")))
++static void kp49_fixmap_set(enum fixed_addresses idx, phys_addr_t phys, pgprot_t prot)
++{
++	kp49_set_fixmap(idx, phys, prot);
++}
++
++/* Patch executable kernel text, one word or a contiguous instruction range. */
++__attribute__((no_sanitize("cfi")))
++static int kp49_patch_text(void *dst, const void *src, size_t len)
++{
++	void *addrs[64];
++	u32 insns[64];
++	size_t words, done = 0;
++	int ret;
++
++	if (((unsigned long)dst & 0x3) || (len & 0x3))
++		return -EINVAL;
++	if (!kp49_insn_patch_text)
++		return -ENOENT;
++
++	words = len >> 2;
++	while (done < words) {
++		size_t i, n = words - done;
++		if (n > 64)
++			n = 64;
++
++		for (i = 0; i < n; i++) {
++			addrs[i] = (char *)dst + ((done + i) << 2);
++			memcpy(&insns[i], (const char *)src + ((done + i) << 2), 4);
++		}
++		ret = kp49_insn_patch_text(addrs, insns, (int)n);
++		if (ret) {
++			logke("aarch64_insn_patch_text failed at %px: %d\n", dst, ret);
++			return ret;
++		}
++		done += n;
++	}
++	return 0;
++}
++
++/* Poke non-executable kernel image data (e.g. sys_call_table) by temporarily
++ * mapping its physical page at FIX_TEXT_POKE0 with writable normal memory
++ * attributes. kimage_voffset converts the kernel image VA to its physical
++ * address (the linear-map alias of [_text, __init_begin) is read-only on
++ * this hardened 4.9 device). */
++__attribute__((no_sanitize("cfi")))
++static int kp_patch_data(void *dst, const void *src, size_t len)
++{
++	unsigned long va = (unsigned long)dst;
++	unsigned long phys_base = va - kimage_voffset;
++	size_t done = 0;
++
++	if (!kp49_set_fixmap)
++		return -ENOENT;
++
++	while (done < len) {
++		unsigned long cur_va = va + done;
++		unsigned long cur_phys = phys_base + done;
++		size_t chunk = PAGE_SIZE - (cur_va & (PAGE_SIZE - 1));
++		void *map;
++		int ret;
++
++		if (chunk > len - done)
++			chunk = len - done;
++
++		kp49_fixmap_set(FIX_TEXT_POKE0, cur_phys & PAGE_MASK,
++				FIXMAP_PAGE_NORMAL);
++		map = (void *)(fix_to_virt(FIX_TEXT_POKE0) +
++			       (cur_phys & (PAGE_SIZE - 1)));
++		ret = probe_kernel_write(map, (const char *)src + done, chunk);
++		kp49_fixmap_set(FIX_TEXT_POKE0, 0, FIXMAP_PAGE_CLEAR);
++		if (ret) {
++			logke("fixmap write failed for %px: %d\n",
++			      (char *)dst + done, ret);
++			return ret;
++		}
++		done += chunk;
++	}
++	kp_flush_dcache(va, len);
++	return 0;
++}
++
++#else /* Linux >= 4.17 */
++
+ /* Resolve the physical address of a kernel VA through init_mm's page tables.
+- * Used for the data patch path (sys_call_table is rodata, not mapped via the
+- * direct kernel text alias, so we poke it through a fixmap). init_mm is cached
+- * at init (not exported to modules on GKI). */
++ * init_mm is cached at init (not exported to modules on GKI). */
+ static struct mm_struct *kp_patch_init_mm;
+ 
+ __attribute__((no_sanitize("cfi")))
+@@ -100,28 +206,6 @@
+ 	return __pte_to_phys(*pte) + (addr & ~PAGE_MASK);
+ }
+ 
+-/* Data (rodata) poke through a fixmap; page-align the phys for set_fixmap_offset
+- * and add the offset back. Used only for sys_call_table pointer writes. */
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+-/* ★4.9 设备兼容：**完全绕开 init_mm 页表 + fixmap**。
+- * KSU 账本 10:40 实测：4.9 的 mm_struct 808 vs 设备 832，
+- * init_mm 页表遍历会把 8 字节写到别的物理页 ⇒ 全系统 exec ENOSYS。
+- * 本机 sys_call_table 所在页可由 probe_kernel_write 直接写（KSU 4.9 已验证），
+- * 再用 flush_icache_range 做一致性；两个原语在 4.9 都是已导出符号。
+- * 正解的物理别名 va - kimage_voffset 保留在 kp49_compat.h 备用。
+- */
+-__attribute__((no_sanitize("cfi")))
+-static int kp_patch_data(void *dst, const void *src, size_t len)
+-{
+-	long ret = probe_kernel_write(dst, src, len);
+-
+-	if (!ret)
+-		kp_flush_dcache((unsigned long)dst, len);
+-	else
+-		logke("probe_kernel_write failed for %px: %ld\n", dst, ret);
+-	return (int)ret;
+-}
+-#else
+ __attribute__((no_sanitize("cfi")))
+ static int kp_patch_data(void *dst, const void *src, size_t len)
+ {
+@@ -138,10 +222,29 @@
+ 		kp_flush_dcache((unsigned long)dst, len);
+ 	return ret;
+ }
+-#endif
++
++#endif /* Linux < 4.17 */
+ 
+ int kp_patch_memory_init(void)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++	kp49_insn_patch_text =
++		(kp49_insn_patch_text_t)kp_resolve_symbol("aarch64_insn_patch_text");
++	if (!kp49_insn_patch_text)
++		kp49_insn_patch_text =
++			(kp49_insn_patch_text_t)kp_resolve_symbol("aarch64_insn_patch_text_sync");
++	if (!kp49_insn_patch_text) {
++		logke("failed to resolve aarch64_insn_patch_text\n");
++		return -ENOENT;
++	}
++	kp49_set_fixmap = (kp49_set_fixmap_t)kp_resolve_symbol("__set_fixmap");
++	if (!kp49_set_fixmap) {
++		logke("failed to resolve __set_fixmap\n");
++		return -ENOENT;
++	}
++	logki("patch memory ready (4.9 kimage_voffset fixmap poke, __set_fixmap=%px)\n",
++	      kp49_set_fixmap);
++#else
+ 	/* aarch64_insn_patch_text() used to be resolved here for text patching,
+ 	 * but its stop_machine/struct-layout mismatch panics on some GKI builds.
+ 	 * Text and data are now both patched through the fixmap poke
+@@ -150,24 +253,26 @@
+ 	if (!kp_patch_init_mm)
+ 		logkw("failed to resolve init_mm; data (sys_call_table) patch disabled\n");
+ 	logki("patch memory ready (fixmap poke; aarch64_insn_patch_text not used)\n");
++#endif
+ 	return 0;
+ }
+ 
+-/* Patch dst with src bytes, then make the change visible to the I-cache.
+- * Uses the fixmap poke (kp_patch_data) for both text and data instead of
+- * aarch64_insn_patch_text: that kernel helper runs under stop_machine and its
+- * struct aarch64_insn_data layout does not match every GKI build, which has
+- * produced "aarch64_insn_patch_text_cb: insn_cnt garbage" panics at ko load.
+- * The fixmap path writes via a physical alias and flushes caches itself; the
+- * hooked targets (report_cfi_failure / __cfi_slowpath_diag) are cold functions
+- * not executing at hook time, so the missing stop_machine is acceptable. */
++/* Patch dst with src bytes, then make the change visible to the I-cache. */
+ __attribute__((no_sanitize("cfi")))
+ int kp_patch_text(void *dst, const void *src, size_t len, int flags)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++	/* FLUSH_ICACHE marks an executable text patch (inline hook, KPM
++	 * hotpatch); everything else is image data such as sys_call_table. */
++	if (flags & KP_PATCH_TEXT_FLUSH_ICACHE)
++		return kp49_patch_text(dst, src, len);
++	return kp_patch_data(dst, src, len);
++#else
+ 	int ret = kp_patch_data(dst, src, len);
+ 	if (!ret && (flags & KP_PATCH_TEXT_FLUSH_ICACHE))
+ 		kp_flush_icache((unsigned long)dst, (unsigned long)dst + len);
+ 	return ret;
++#endif
+ }
+ 
+ #endif /* __aarch64__ */
+diff --git a/lkm/infra/secpass.c b/lkm/infra/secpass.c
+--- a/lkm/infra/secpass.c
++++ b/lkm/infra/secpass.c
+@@ -14,6 +14,7 @@
+ #include <linux/types.h>
+ 
+ #include "../include/kp_lkm.h"
++#include "../hook/hook_runtime.h"
+ #include "../kpm/module.h"
+ #include <hook.h>
+ 
+@@ -59,6 +60,12 @@
+ 	 * is no registered module, so Qualcomm's find_check_fn() and the KCFI
+ 	 * slowpath would otherwise reject it. */
+ 	if (kp_kpm_cfi_allowed_addr(target))
++		return true;
++
++	/* Hook/trampoline pages allocated by hook_mem_zalloc() are executable
++	 * module-space memory but not part of any registered struct module, so
++	 * find_check_fn()/__cfi_slowpath would otherwise reject them. */
++	if (kp_hook_mem_allowed(target))
+ 		return true;
+ 
+ 	return false;
+diff --git a/lkm/supercall/accctl.c b/lkm/supercall/accctl.c
+--- a/lkm/supercall/accctl.c
++++ b/lkm/supercall/accctl.c
+@@ -47,9 +47,38 @@
+ 
+ static inline bool kp_selinux_ok(void) { return true; }
+ 
++/* 4.9 layout: security/selinux/hooks.c declares
++ *   int selinux_enforcing;
++ * (Pixel 3 places it in .bss_rtic, still a normal writable BSS symbol).
++ * Resolved lazily through kallsyms, never linked. */
++static int *kp49_selinux_enforcing;
++
++void kp_selinux_set_permissive(void)
++{
++	if (!kp49_selinux_enforcing)
++		kp49_selinux_enforcing = (int *)kp_resolve_symbol("selinux_enforcing");
++	if (!kp49_selinux_enforcing) {
++		logke("selinux_enforcing symbol not found\n");
++		return;
++	}
++	WRITE_ONCE(*kp49_selinux_enforcing, 0);
++	logki("selinux_enforcing cleared (permissive)\n");
++}
++
++int kp_selinux_get_enforcing(void)
++{
++	if (!kp49_selinux_enforcing)
++		kp49_selinux_enforcing = (int *)kp_resolve_symbol("selinux_enforcing");
++	if (!kp49_selinux_enforcing)
++		return -1;
++	return READ_ONCE(*kp49_selinux_enforcing) ? 1 : 0;
++}
++
+ int kp_accctl_init(void)
+ {
+-	logki("accctl: 4.9 selinux translabel (direct task_security_struct)\n");
++	kp49_selinux_enforcing = (int *)kp_resolve_symbol("selinux_enforcing");
++	logki("accctl: 4.9 selinux translabel (direct task_security_struct), enforcing=%px\n",
++	      kp49_selinux_enforcing);
+ 	return 0;
+ }
+ 
+@@ -102,9 +131,40 @@
+ 
+ static inline bool kp_selinux_ok(void) { return kp_selinux_blob_sizes != NULL; }
+ 
++/* 5.x layout of the global struct selinux_state starts with
++ *   bool disabled; bool enforcing; (CONFIG_SECURITY_SELINUX_DEVELOP). */
++struct kp54_selinux_state {
++	bool disabled;
++	bool enforcing;
++};
++static struct kp54_selinux_state *kp54_selinux_state;
++
++void kp_selinux_set_permissive(void)
++{
++	if (!kp54_selinux_state)
++		kp54_selinux_state = (void *)kp_resolve_symbol("selinux_state");
++	if (!kp54_selinux_state) {
++		logke("selinux_state symbol not found\n");
++		return;
++	}
++	WRITE_ONCE(kp54_selinux_state->disabled, false);
++	WRITE_ONCE(kp54_selinux_state->enforcing, false);
++	logki("selinux_state cleared (permissive)\n");
++}
++
++int kp_selinux_get_enforcing(void)
++{
++	if (!kp54_selinux_state)
++		kp54_selinux_state = (void *)kp_resolve_symbol("selinux_state");
++	if (!kp54_selinux_state)
++		return -1;
++	return READ_ONCE(kp54_selinux_state->enforcing) ? 1 : 0;
++}
++
+ int kp_accctl_init(void)
+ {
+ 	kp_selinux_blob_sizes = (struct kp_lsm_blob_sizes *)kp_resolve_symbol("selinux_blob_sizes");
++	kp54_selinux_state = (void *)kp_resolve_symbol("selinux_state");
+ 	if (!kp_selinux_blob_sizes) {
+ 		logke("failed to resolve selinux_blob_sizes; selinux translabel disabled\n");
+ 		return 0;
+diff --git a/lkm/supercall/accctl.h b/lkm/supercall/accctl.h
+--- a/lkm/supercall/accctl.h
++++ b/lkm/supercall/accctl.h
+@@ -20,4 +20,9 @@
+ /* Grant root to another task by pid. */
+ int kp_task_su(pid_t pid, uid_t to_uid, const char *sctx);
+ 
++/* DirtyFrag bootstrap compat: clear the kernel's SELinux enforcing flag and
++ * report the resulting state (0 = permissive, 1 = enforcing, <0 = unresolved). */
++void kp_selinux_set_permissive(void);
++int kp_selinux_get_enforcing(void);
++
+ #endif /* _KP_LKM_ACCCTL_H_ */
+diff --git a/lkm/supercall/dispatch.c b/lkm/supercall/dispatch.c
+--- a/lkm/supercall/dispatch.c
++++ b/lkm/supercall/dispatch.c
+@@ -6,6 +6,7 @@
+  */
+ #include "dispatch.h"
+ #include "su.h"
++#include "accctl.h"
+ #include "sucompat.h"
+ 
+ #include <linux/errno.h>
+@@ -77,6 +78,10 @@
+ 	case SUPERCALL_AP_LOAD_PACKAGE_CONFIG:
+ 		return (long)kp_su_load_config();
+ 
++	case SUPERCALL_SELINUX_PERMISSIVE:
++		kp_selinux_set_permissive();
++		return (long)kp_selinux_get_enforcing();
++
+ 	case SUPERCALL_KPM_LOAD:
+ 		return kp_kpm_load_sc((const char __user *)a1, (const char __user *)a2,
+ 				      (void __user *)a3);
+diff --git a/lkm/supercall/sucompat_hook.c b/lkm/supercall/sucompat_hook.c
+--- a/lkm/supercall/sucompat_hook.c
++++ b/lkm/supercall/sucompat_hook.c
+@@ -379,9 +379,7 @@
+ 	struct filename *fn = (struct filename *)args->ret;
+ 	const char *su_path;
+ 	const char *target;
+-	typeof(&getname_kernel) kp_getname;
+-	typeof(&putname) kp_putname;
+-	struct filename *nf;
++	size_t target_len;
+ 	bool is_supercmd = false;
+ 	bool is_su = false;
+ 
+@@ -452,26 +450,49 @@
+ 		target = SH_PATH;	/* is_supercmd */
+ 	}
+ 
+-	kp_getname = (typeof(kp_getname))kallsyms_lookup_name("getname_kernel");
+-	kp_putname = (typeof(kp_putname))kallsyms_lookup_name("putname");
+-	if (!kp_getname || !kp_putname)
++	/* ★Pixel 3 (4.9.185, CONFIG_CFI_CLANG=y): redirect by overwriting the
++	 * kernel-side pathname stored in fn->name in place. On 4.9 getname_flags()
++	 * always backs fn->name with a full PATH_MAX (4096-byte) names_cache
++	 * allocation (either fn->iname or a dedicated names_cache buffer when the
++	 * name hits EMBEDDED_NAME_MAX), so even a short name like "su" has plenty
++	 * of room for "/data/adb/apd" or "/system/bin/sh" without touching any
++	 * user memory or doing an indirect CFI-checked call to getname_kernel().
++	 * The old getname_kernel()+putname() replacement path is kept on >= 4.17
++	 * kernels where getname_flags() allocation details differ. */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
++	target_len = strlen(target);
++	if (target_len >= PATH_MAX) {
++		logki("getname redirect: target '%s' too long\n", target);
+ 		return;
+-
+-	/* ★关键：用 getname_kernel() 分配一个全新的 struct filename，替换
+-	 * args->ret。这是纯内核对象，跟调用方用户的缓冲区长短、用户栈布局
+-	 * 完全无关 —— 因此 execvp("su") 这种 3 字节缓冲也不会被踩坏。
+-	 * （原地覆写 / copy_to_user_stack 两条路都实测会把调用方踩成 SIGSEGV，
+-	 * 详见 kp_redirect_to_sh 里的说明。） */
+-	nf = kp_getname(target);
+-	if (IS_ERR_OR_NULL(nf))
+-		return;
+-
+-	logki("getname redirect: '%s' -> '%s' (uid %u) [%s]\n",
++	}
++	logki("getname redirect in-place: '%s' -> '%s' (uid %u) [%s]\n",
+ 	      fn->name ? fn->name : "(null)", target,
+ 	      from_kuid(current_user_ns(), current_uid()),
+ 	      is_supercmd ? "path1 supercmd->sh" : "path2 su");
+-	kp_putname(fn);
+-	args->ret = (unsigned long)nf;
++	memcpy((char *)fn->name, target, target_len + 1);
++#else
++	{
++		typeof(&getname_kernel) kp_getname;
++		typeof(&putname) kp_putname;
++		struct filename *nf;
++
++		kp_getname = (typeof(kp_getname))kallsyms_lookup_name("getname_kernel");
++		kp_putname = (typeof(kp_putname))kallsyms_lookup_name("putname");
++		if (!kp_getname || !kp_putname)
++			return;
++
++		nf = kp_getname(target);
++		if (IS_ERR_OR_NULL(nf))
++			return;
++
++		logki("getname redirect: '%s' -> '%s' (uid %u) [%s]\n",
++		      fn->name ? fn->name : "(null)", target,
++		      from_kuid(current_user_ns(), current_uid()),
++		      is_supercmd ? "path1 supercmd->sh" : "path2 su");
++		kp_putname(fn);
++		args->ret = (unsigned long)nf;
++	}
++#endif
+ }
+ 
+ static int kp_hook_getname_flags(void)
+@@ -593,6 +614,11 @@
+  *   执行两遍：第一遍用旧 filename（真 toybox 跑起来 → "Unknown command"，
+  *   rc=127），第二遍的新路径没人关心 → 表现为「redirect 日志已打、
+  *   但 truncate -c 仍报 toybox 错误」。 */
++/* The original sys_call_table entry is a 3-arg SyS_execve; calling it through
++ * the generic 6-arg kp_syscall_fn_t would fail Clang CFI type matching on 4.9
++ * (__cfi_slowpath -> kernel BUG). Disable CFI instrumentation at this call site
++ * so the raw syscall ABI passes x0..x5 straight through. */
++__attribute__((no_sanitize("cfi")))
+ static long kp_execve_handler(unsigned long a0, unsigned long a1, unsigned long a2,
+ 			      unsigned long a3, unsigned long a4, unsigned long a5)
+ {
+diff --git a/lkm/supercall/supercall.c b/lkm/supercall/supercall.c
+--- a/lkm/supercall/supercall.c
++++ b/lkm/supercall/supercall.c
+@@ -32,6 +32,10 @@
+  * supercall 的 ABI 是 `truncate(key, ver_and_cmd, a1, a2, a3, a4)`，
+  * 对应这里 a0=key, a1=ver_and_cmd, a2..a5 = 4 个参数。
+  * 原 syscall 透传必须把 6 个标量原样送回，否则 truncate() 会被掐断。 */
++/* 4.9 sys_call_table entry SyS_truncate takes fewer args than the generic
++ * 6-arg kp_syscall_fn_t; disable CFI instrumentation on the original-syscall
++ * passthrough call so Clang CFI does not reject the ABI mismatch. */
++__attribute__((no_sanitize("cfi")))
+ static long kp_supercall_handler(unsigned long a0, unsigned long a1, unsigned long a2,
+ 				 unsigned long a3, unsigned long a4, unsigned long a5)
+ {

@@ -57,6 +57,22 @@ Patches are applied in order:
    - Add `-Wno-error=missing-braces` so the full `kpm/` objects build
      under `CONFIG_CC_WERROR=y` with clang 9.
 
+4. `0004-pixel3-4.9-cfi-runtime.patch` — real-device runtime fixes:
+   - 4.9 `.rodata` patching via `kimage_voffset` + `__set_fixmap(FIX_TEXT_POKE0)`
+     because the linear alias is read-only under `CONFIG_DEBUG_RODATA=y`.
+   - Clang CFI bypass for hook/trampoline pages (`kp_hook_mem_allowed`).
+   - `no_sanitize("cfi")` on the 4.9 syscall passthrough handlers, whose
+     3-arg/2-arg `SyS_execve`/`SyS_truncate` ABI does not match the generic
+     6-arg syscall function pointer type.
+   - `getname_flags` path redirect done in-place on 4.9 (avoids an indirect
+     CFI-checked `getname_kernel()` call), plus SELinux permissive supercall
+     `0x1113` required by the DirtyFrag bootstrap.
+   - `-UCC_HAVE_ASM_GOTO` for `CONFIG_CFI_CLANG=y` 4.9 kernels: Pixel 3 was
+     built with Clang 9.0.3 without `HAVE_JUMP_LABEL`, so its `struct module`
+     has `exit@0x300` / `refcnt@0x308`; newer Clang would shift `exit` to
+     `0x308` and overwrite `refcnt`, producing `module_put` WARNING and
+     `[permanent]`.
+
 Unlike the OPPO A5 CI build, the `kpm/` objects are **not** pruned here:
 all 22 objects build, so there are no unresolved `kp_kpm_*` symbols.
 The only undefined symbols are normal kernel exports.
@@ -70,13 +86,17 @@ The only undefined symbols are normal kernel exports.
 
 See `apatch/build.sh` for the reproducible build steps.
 
-Local build output (same convention as Moto G34; `bin/` is kept empty
-in the repo, no `.ko` is committed):
+Prebuilt module committed for convenience (same convention as Moto G34):
 `bin/pixel3-blueline-4.9.185-kernelpatch.ko`,
-sha256 `fda0f59b671963f1cf7881cc7d161c5164a934d3a4490abecd16748b87c753fb`
-(reference build). CI rebuilds from source and uploads the `.ko` as the
-`kernelpatch-pixel3-4.9.185-ko` artifact — download it from there. Real-device loading
-verification is still pending.
+sha256 `57b26620a7357ee70b7a746c92912979c2537fa87fbf7484f84367527cdc2535`.
+CI rebuilds `bin/kernelpatch.ko` from source and uploads it as the
+`kernelpatch-pixel3-4.9.185-ko` artifact.
+
+Real-device verification on Pixel 3 (2026-12-22, booted with DirtyFrag
+`bootstrap`/`apd`): `insmod` loads `kernelpatch` with refcnt `0` (no
+`module_put` WARNING, no `[permanent]`), `apd late-load` succeeds, supercall
+`0x1113` clears SELinux enforcing (`sc_permissive_ret=0`, `is_apd=1`), and
+`/data/user_de/0/df.root/dfm6` is created (`ksud start: SUCCESS`).
 
 ## Verification
 
@@ -98,12 +118,11 @@ factory image (2026-12-16):
   relocations yields zeros, not the real CRCs.
 - All 57 `__versions` CRCs in the committed
   `bin/pixel3-blueline-4.9.185-kernelpatch.ko`
-  (sha256 `fda0f59b671963f1cf7881cc7d161c5164a934d3a4490abecd16748b87c753fb`)
+  (sha256 `57b26620a7357ee70b7a746c92912979c2537fa87fbf7484f84367527cdc2535`)
   match the stock kernel: **57/57 identical, 0 different**.
   Key values: `module_layout 0xc17c1c8f`, `snprintf 0x28318305`,
   `memset 0xdcb764ad`, `printk 0x985558a1`.
 
 So no CRC override is needed or applied; the genksyms CRCs from the
-official source commit agree with the shipped kernel. Remaining
-verification is real-device loading (dmesg for unknown symbol /
-symbol version / CFI first).
+official source commit agree with the shipped kernel. Real-device loading
+and `ksud start: SUCCESS` verification are complete on the Pixel 3 target.

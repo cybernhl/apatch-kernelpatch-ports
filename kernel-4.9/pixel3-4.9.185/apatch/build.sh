@@ -160,13 +160,13 @@ with open(out / "Module.symvers", "w") as f:
 print(f"Module.symvers: {len(crc)} symbols")
 PYEOF
 
-# --- KernelPatch upstream (pinned) + patches 0001..0003 ---
+# --- KernelPatch upstream (pinned) + patches 0001..0004 ---
 if [ ! -d "$BASE/KernelPatch/.git" ]; then
   git clone -q https://github.com/bmax121/KernelPatch.git "$BASE/KernelPatch"
 fi
 git -C "$BASE/KernelPatch" checkout -q -f "$KP_COMMIT"
 git -C "$BASE/KernelPatch" clean -fdx -q
-for p in "$PATCHES_DIR"/0001-*.patch "$PATCHES_DIR"/0002-*.patch "$PATCHES_DIR"/0003-*.patch; do
+for p in "$PATCHES_DIR"/0001-*.patch "$PATCHES_DIR"/0002-*.patch "$PATCHES_DIR"/0003-*.patch "$PATCHES_DIR"/0004-*.patch; do
   echo "Applying $p"
   git -C "$BASE/KernelPatch" apply "$p"
 done

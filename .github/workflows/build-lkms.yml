@@ -75,15 +75,25 @@ jobs:
       - name: Build Pixel 3 KernelPatch LKM (official kernel/msm + b1c1_defconfig)
         run: |
           bash kernel-4.9/pixel3-4.9.185/apatch/build.sh /tmp/pixel3-kp49
+          test -f kernel-4.9/pixel3-4.9.185/bin/kernelpatch.ko || exit 1
           modinfo kernel-4.9/pixel3-4.9.185/bin/kernelpatch.ko
+
+      - name: Stage Artifact (ko at zip root)
+        run: |
+          KO="$GITHUB_WORKSPACE/kernel-4.9/pixel3-4.9.185/bin/kernelpatch.ko"
+          STAGE="$GITHUB_WORKSPACE/artifact-pixel3-4.9.185"
+          mkdir -p "$STAGE/patches"
+          cp "$KO" "$STAGE/pixel3-4.9.185-g15c0389f9d0d-kernelpatch.ko"
+          cp kernel-4.9/pixel3-4.9.185/apatch/patches/*.patch "$STAGE/patches/"
+          ls -laR "$STAGE"
+          sha256sum "$STAGE/pixel3-4.9.185-g15c0389f9d0d-kernelpatch.ko"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kernelpatch-pixel3-4.9.185-ko
-          path: |
-            kernel-4.9/pixel3-4.9.185/bin/*.ko
-            kernel-4.9/pixel3-4.9.185/apatch/patches/*.patch
+          name: pixel3-4.9.185-g15c0389f9d0d-kernelpatch-ko
+          path: artifact-pixel3-4.9.185/**
+          if-no-files-found: error
 
   build-moto-g34:
     name: Build Moto G34 (fogos ${{ matrix.target }}) KernelPatch LKM
