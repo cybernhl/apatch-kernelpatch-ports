@@ -98,7 +98,7 @@ CONFIG_SRC=${CONFIG_SRC_OVERRIDE:-"$REPO_ROOT/devices/moto-g34/fogos-5.4.274-con
 
 echo "== [1/6] toolchain clang r383902b1 =="
 if [ ! -x "$TOOLCHAIN_DIR/bin/clang" ]; then
-  curl -fL "$CLANG_URL" -o "$WORKDIR/clang-r383902b1.tar.gz"
+  curl -fL --retry 5 --retry-delay 3 --retry-all-errors "$CLANG_URL" -o "$WORKDIR/clang-r383902b1.tar.gz"
   mkdir -p "$TOOLCHAIN_DIR"
   tar -xzf "$WORKDIR/clang-r383902b1.tar.gz" -C "$TOOLCHAIN_DIR"
 fi

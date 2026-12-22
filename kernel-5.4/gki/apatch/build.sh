@@ -67,7 +67,7 @@ OUT_DIR="$WORKDIR/out-gki-5.4"
 
 echo "== [1/6] toolchain clang r416183b =="
 if [ ! -x "$TOOLCHAIN_DIR/bin/clang" ]; then
-  curl -fL "$CLANG_URL" -o "$WORKDIR/clang-r416183b.tar.gz"
+  curl -fL --retry 5 --retry-delay 3 --retry-all-errors "$CLANG_URL" -o "$WORKDIR/clang-r416183b.tar.gz"
   mkdir -p "$TOOLCHAIN_DIR"
   tar -xzf "$WORKDIR/clang-r416183b.tar.gz" -C "$TOOLCHAIN_DIR"
 fi
