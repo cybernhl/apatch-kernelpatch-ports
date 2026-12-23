@@ -8,6 +8,7 @@
   - `5.4.254-moto-00509-g37ced30109f0`
   - `5.4.254-moto-00513-g0ce9abe20871`
   - `5.4.249-moto-00499-gf626da1d0f69`
+  - `5.4.295-moto-17303-g0a798237fb53` (Android 15, CRCs unproven)
 
 ## Files
 
@@ -31,5 +32,15 @@
   `moto-g34-5.4.249-moto-00499-Module.symvers` — IKCONFIG (6,655
   lines) and complete CRC table (13,347 entries) from the 00499
   `boot.img` supplied 2026-12-21 (new variant).
+- `moto-g34-5.4.295-moto-17303-Module.symvers` — **reconstructed**
+  CRC table (13,156 entries, genksyms from the published
+  `android-15-release-v1ugs35h.75-14-3-12` tree head `36e466ff…`
+  with the borrowed 274 device config), **not** device-extracted:
+  the 2026-12-23 collector zip for this Android 15 variant had no
+  config dump and no readable stock modules, so 17303 CRCs are
+  unproven (the build's 66 `__versions` happen to be identical to
+  the proven 00501 set, `module_layout 0xfe3c41cc` — inference
+  only). Export type column is `EXPORT_SYMBOL_GPL` throughout (the
+  reconstruction does not preserve the ordinary/GPL distinction).
 
 Format: `0x<crc>\t<symbol>\tvmlinux\t<EXPORT_SYMBOL|EXPORT_SYMBOL_GPL>\t<namespace>`.

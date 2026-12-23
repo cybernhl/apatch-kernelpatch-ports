@@ -6,6 +6,7 @@
 #   5.4.254-moto-00509  5.4.254-moto-00509-g37ced30109f0  (U1UGS34.23-82-4-5)
 #   5.4.254-moto-00513  5.4.254-moto-00513-g0ce9abe20871  (boot.img kernel)
 #   5.4.249-moto-00499  5.4.249-moto-00499-gf626da1d0f69  (boot.img kernel, 2026-12-21)
+#   5.4.295-moto-17303  5.4.295-moto-17303-g0a798237fb53  (Android 15 V1UGS35H.75-14-3-12, 2026-12-23)
 # Legacy aliases 5.4.274 / 5.4.254 map to the 00501 / 00509 variants.
 # The 00513 variant shares the 00509 substitute tree and config; only
 # LOCALVERSION (hence kernelrelease/vermagic) differs. Its boot.img
@@ -82,7 +83,19 @@ case "$TARGET" in
     EXPECTED_RELEASE="5.4.249-moto-00499-gf626da1d0f69"
     CONFIG_SRC_OVERRIDE="$REPO_ROOT/devices/moto-g34/fogos-5.4.249-moto-00499-gf626da1d0f69-config"
     ;;
-  *) echo "unknown TARGET=$TARGET (want 5.4.274-moto-00501, 5.4.254-moto-00509, 5.4.254-moto-00513 or 5.4.249-moto-00499)" >&2; exit 1 ;;
+  5.4.295-moto-17303)
+    # Android 15 device-info (collector app, basic) supplied 2026-12-23:
+    # fingerprint V1UGS35H.75-14-3-12, no config dump and no stock ko
+    # contents (271 listed under 5.4-gki/, SELinux-denied; that batch is
+    # GKI-config and must not be applied). Tree is the published branch
+    # matching the fingerprint build, head SUBLEVEL=295; config is the
+    # borrowed 274 device dump (assumption, CRCs unproven).
+    KERNEL_COMMIT=${KERNEL_COMMIT:-36e466ff088754716cb9eb91d7a79a24a61f5284}
+    KERNEL_BRANCH=${KERNEL_BRANCH:-android-15-release-v1ugs35h.75-14-3-12}
+    LOCALVERSION_SUFFIX="-moto-17303-g0a798237fb53"
+    EXPECTED_RELEASE="5.4.295-moto-17303-g0a798237fb53"
+    ;;
+  *) echo "unknown TARGET=$TARGET (want 5.4.274-moto-00501, 5.4.254-moto-00509, 5.4.254-moto-00513, 5.4.249-moto-00499 or 5.4.295-moto-17303)" >&2; exit 1 ;;
 esac
 
 mkdir -p "$WORKDIR"

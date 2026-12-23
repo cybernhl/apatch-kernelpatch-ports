@@ -2,3 +2,4 @@
 5.4.254-moto-00509-g37ced30109f0 SMP preempt mod_unload modversions aarch64
 5.4.254-moto-00513-g0ce9abe20871 SMP preempt mod_unload modversions aarch64
 5.4.249-moto-00499-gf626da1d0f69 SMP preempt mod_unload modversions aarch64
+5.4.295-moto-17303-g0a798237fb53 SMP preempt mod_unload modversions aarch64
