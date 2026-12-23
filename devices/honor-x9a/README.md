@@ -39,7 +39,10 @@ not be applied to the 5.4.274 build.
 - `honor-x9a-5.4.233-qgki-Module.symvers` — full `__kcrctab` table
   extracted from the same firmware kernel (13,957 symbols:
   7,800 EXPORT_SYMBOL + 6,157 EXPORT_SYMBOL_GPL;
-  `module_layout 0xb5db1659`). Unlike the reconstructed 274 table,
+  `module_layout 0xb5db1659`; 5-column modpost format including
+  namespace — 15 `VFS_internal_...` + 25 `USB_STORAGE` entries,
+  re-extracted from the firmware kernel 2026-12-23, CRCs unchanged).
+  Unlike the reconstructed 274 table,
   this one is direct stock-kernel evidence, so a future 233 build
   can have its CRCs proven against it.
 - `vermagic.txt` second line — 233 vermagic derived from the exact
