@@ -24,7 +24,7 @@
 | HUAWEI P50 Pro (`JAD-AL80`, SM8350/lahaina) | `5.4.86-qgki-g25655b54fb05-dirty` | [`kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/`](kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/README.md) | `build-huawei-p50-pro` | **Unproven**: HUAWEI source unpublished, no device config dump; OnePlusOSS SM8350 5.4.86 lahaina tree + QGKI merge config, `module_layout 0x9b28d0d7` from genksyms only | Pending |
 | Redmi Note 11 Pro 5G / POCO X4 Pro 5G (`veux`, SM6375/holi) | `5.4.274-qgki-g82179e362f33` | [`kernel-5.4/xiaomi/veux/5.4.274-qgki-g82179e362f33/`](kernel-5.4/xiaomi/veux/5.4.274-qgki-g82179e362f33/README.md) | `build-xiaomi-veux` | **Unproven**: device commit unpublished, no device config dump; Motorola kernel-msm 5.4.274 holi tree + QGKI merge config, `module_layout 0xfe3c41cc` from genksyms only | Pending |
 | POCO X5 5G (`moonstone`, SM6375/holi) | `5.4.191-qgki-gfb167cf72fb4` | [`kernel-5.4/xiaomi/moonstone/5.4.191-qgki-gfb167cf72fb4/`](kernel-5.4/xiaomi/moonstone/5.4.191-qgki-gfb167cf72fb4/README.md) | `build-xiaomi-moonstone` | **Unproven**: device commit unpublished, no device config dump; MiCode `moonstone-s-oss` 5.4.191 tree + QGKI merge config, `module_layout 0x9e5a19ee` from genksyms only | Pending |
-| Redmi 22101317C (`sunstone`, holi) | `5.4.233-qgki-gfd9e0cbf9fc3` | [`kernel-5.4/xiaomi/sunstone/5.4.233-qgki-gfd9e0cbf9fc3/`](kernel-5.4/xiaomi/sunstone/5.4.233-qgki-gfd9e0cbf9fc3/README.md) | `build-xiaomi-sunstone` | Stock vendor module union (39 modules, 1,485 CRCs): `__versions` **42/42 covered match**, `module_layout 0x9e5a19ee`; 24 uncovered CRCs unproven; substitute `sunstone-u-oss` tree + real device config | Pending |
+| Redmi 22101317C (`sunstone`, holi) | `5.4.233-qgki-gfd9e0cbf9fc3` | [`kernel-5.4/xiaomi/sunstone/5.4.233-qgki-gfd9e0cbf9fc3/`](kernel-5.4/xiaomi/sunstone/5.4.233-qgki-gfd9e0cbf9fc3/README.md) | `build-xiaomi-sunstone` | Official firmware `boot.img` complete `__kcrctab` (13,573 CRCs): `__versions` **66/66 match**, `module_layout 0x9e5a19ee`; substitute `sunstone-u-oss` tree + real device config | Pending |
 | Android GKI 5.4 (`android12-5.4`, self-built, not a device) | `5.4.302-android12-9-g250657e3e4fa` | [`kernel-5.4/gki/5.4.302-android12-9/`](kernel-5.4/gki/5.4.302-android12-9/README.md) | `build-gki-5-4` | In-tree `android/abi_gki_aarch64.xml`: `__versions` **54/54 covered match**, symvers 4698/4698, `module_layout 0x2f279e7b`; **12 undefined symbols are non-KMI** (trimmed on real GKI, load would fail) | Pending (expected to fail on trimmed GKI; factory `-ab<buildid>` vermagic will not match) |
 | Moto G55 | — | [`kernel-5.4/moto/g55/`](kernel-5.4/moto/g55/README.md) | — | Reserved placeholder; no device evidence yet | — |
 
@@ -186,7 +186,9 @@ built — nothing is pruned.
 Building on macOS needs extra host-tool fixes (Kbuild's `modpost`
 and friends assume a Linux host); see
 [docs/build-macos.md](docs/build-macos.md) — note it is not yet
-verified on a real Mac.
+verified on a real Mac. Where official firmware packages (the
+strongest CRC evidence) are found and how they are verified is
+recorded in [docs/firmware-sources.md](docs/firmware-sources.md).
 
 Porting rule learned across targets: a verified port to another
 kernel version is a reference approach, not a set of names to match.
@@ -213,7 +215,8 @@ from a substitute source tree:
    table and record covered/matching counts in the target README.
    Results so far: Pixel 3 57/57, Moto G34 00501 62/62, Moto G34
    00513 62/62, 00509 62/62 (direct boot.img proof since
-   2026-12-21), 00499 trial build 66/66. Sunstone is the one target
+   2026-12-21), 00499 trial build 66/66, sunstone 66/66 (official
+   firmware boot.img, 2026-12-23). Sunstone is the one target
    where proven stock-module CRCs override genksyms in the
    reconstructed symvers before modpost (its substitute tree is a
    newer vendor drop); the `.ko` binary is never patched after
@@ -301,8 +304,8 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
   `android/abi_gki_aarch64.xml` KMI table (see variant README).
 - **Xiaomi sunstone (Redmi 22101317C)**:
   [`devices/xiaomi-sunstone/`](devices/xiaomi-sunstone/) — real device
-  config dump, `vermagic.txt`, and the 1,485-CRC union of the 39 stock
-  vendor modules (not the complete `__kcrctab`).
+  config dump, `vermagic.txt`, and the complete 13,573-CRC
+  `__kcrctab` from the official firmware `boot.img`.
 
 ## Contributing device kernel info (new targets)
 

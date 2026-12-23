@@ -44,24 +44,27 @@ CI-built `.ko` from the GitHub Actions artifact):
 - `xiaomi-sunstone-5.4.233-qgki-kernelpatch.ko`, 2,483,704 bytes,
   SHA256 `4bf042b9614394be79f2a46692a3ff0bd807ee5eda018203ee673586e1ce2589`
 - vermagic `5.4.233-qgki-gfd9e0cbf9fc3 SMP preempt mod_unload modversions aarch64`
-- `__versions`: 66 entries; **42 covered by the stock vendor union,
-  42/42 match** (including `module_layout 0x9e5a19ee`); 24 uncovered
-  (no stock vendor module imports them) keep genksyms values and are
-  unproven: `__flush_icache_range`, `__put_cred`, `call_rcu`,
-  `commit_creds`, `filp_close`, `filp_open`, `find_task_by_vpid`,
-  `iterate_dir`, `kernel_read`, `kernel_write`, `kstrdup`, `kvfree`,
+- `__versions`: 66 entries; **66/66 match the complete `__kcrctab`**
+  extracted 2026-12-23 from the official V14.0.6.0.TMQMIXM firmware
+  `boot.img` (kernel release exact, IKCONFIG identical to the device
+  dump; see [`devices/xiaomi-sunstone/`](../../../../devices/xiaomi-sunstone/README.md)).
+  This settles the 24 entries the stock vendor union did not cover
+  (`__flush_icache_range`, `__put_cred`, `call_rcu`, `commit_creds`,
+  `filp_close`, `filp_open`, `find_task_by_vpid`, `iterate_dir`,
+  `kernel_read`, `kernel_write`, `kstrdup`, `kvfree`,
   `kvmalloc_node`, `prepare_creds`, `prepare_kernel_cred`,
   `probe_kernel_write`, `register_kprobe`,
   `security_secctx_to_secid`, `strncpy_from_user`, `strndup_user`,
-  `strscpy`, `unregister_kprobe`, `vfs_fsync`, `vfs_llseek`
+  `strscpy`, `unregister_kprobe`, `vfs_fsync`, `vfs_llseek`) — all
+  24 genksyms values were already correct, so the `.ko` did not need
+  a rebuild
 - 65 undefined symbols, all in the reconstructed `Module.symvers`
   (13,388 symbols); CFI: `__cfi_check` defined, `__cfi_slowpath`
   imported, 38 `.cfi_jt` symbols; this_module 896 B
 
 ## Verification status
 
-Covered CRCs are proven against stock vendor modules; the 24
-uncovered CRCs and real-device loading are **unverified**. A
-`boot.img` link would settle the uncovered set via the kernel
-`__kcrctab`. `CONFIG_MODULE_SIG` is not set on the device, so no
-signature rejection is expected.
+All 66 CRCs are proven against the official firmware kernel's
+complete `__kcrctab`; real-device loading is **unverified**.
+`CONFIG_MODULE_SIG` is not set on the device, so no signature
+rejection is expected.

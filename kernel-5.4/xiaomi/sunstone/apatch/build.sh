@@ -14,9 +14,10 @@
 # real device config, Makefile SUBLEVEL set to 233 so kernelrelease and
 # LINUX_VERSION_CODE match the device. Headers remain the 289 drop's;
 # CRCs are therefore proven only where the stock vendor module union
-# (devices/xiaomi-sunstone/Module.symvers, 1485 symbols) covers them:
+# (devices/xiaomi-sunstone/Module.symvers, complete 13,573-symbol
+# __kcrctab from the official firmware boot.img) covers them:
 # proven values override genksyms in the reconstructed symvers below,
-# uncovered symbols keep genksyms values and stay unproven.
+# symbols absent from that table keep genksyms values.
 # The 5.4-gki/ stock batch (module_layout 0x1e5b7ab7) is GKI-config and
 # must never be applied here; vendor module_layout is 0x9e5a19ee.
 # Toolchain: clang r383902b1, the exact device compiler.
@@ -169,15 +170,17 @@ if conflicts:
     print(f"::error::conflicting CRCs: {conflicts[:10]}")
     print("conflicting CRCs:", conflicts[:10], file=sys.stderr)
     sys.exit(1)
-# 5.4 modpost expects a 5th namespace field; kernel_read & friends live
-# in ANDROID_GKI_VFS_EXPORT_ONLY on this vendor tree.
+# 5.4 modpost expects a 5th namespace field; on the device kernel
+# kernel_read & friends live in VFS_internal_I_am_really_a_filesystem_
+# and_am_NOT_a_driver (proven from the official boot.img __kcrctab;
+# the substitute tree calls the same set ANDROID_GKI_VFS_EXPORT_ONLY).
 NS = {"dentry_open","kern_path","kernel_read","kernel_write","vfs_create",
       "vfs_fallocate","vfs_getattr","vfs_getxattr","vfs_link","vfs_listxattr",
       "vfs_mkdir","vfs_rename","vfs_rmdir","vfs_setxattr","vfs_unlink"}
 # Export type is not recorded by genksyms; the module is GPL-licensed so
 # EXPORT_SYMBOL_GPL is the safe superset for modpost (the kernel enforces
 # the real export type at load time regardless).
-# Override with CRCs proven from stock vendor modules (exact variant).
+# Override with CRCs proven from the official boot.img (exact variant).
 import os
 proven_path = os.environ.get("PROVEN_SYMVERS", "")
 overridden = 0
@@ -189,7 +192,7 @@ if proven_path and pathlib.Path(proven_path).exists():
     print(f"proven CRC overrides applied: {overridden}")
 with open(out / "Module.symvers", "w") as fh:
     for sym in sorted(crcs):
-        ns = "ANDROID_GKI_VFS_EXPORT_ONLY" if sym in NS else ""
+        ns = "VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver" if sym in NS else ""
         fh.write(f"{crcs[sym]}\t{sym}\tvmlinux\tEXPORT_SYMBOL_GPL\t{ns}\n")
 print(f"Module.symvers: {len(crcs)} symbols, module_layout={crcs.get('module_layout')}")
 PYEOF

@@ -9,8 +9,8 @@
 > compat 的推導來源），但其中每項 tree 事實都已在 sunstone 5.4.233
 > tree 上逐項複驗（2026-12-22，見下方 audit 表），結論與 Moto 5.4.274
 > 完全一致，無需 sunstone 專屬 patch。裝置 config 為真實
-> /proc/config.gz dump，CRC 以原廠 vendor 模組 union 證明覆蓋部分
-> （42/42），未覆蓋 24 筆與實機載入未驗證，見
+> /proc/config.gz dump，CRC 已以官方韌體 boot.img 完整 __kcrctab
+> 證明 66/66（2026-12-23），實機載入未驗證，見
 >../../5.4.233-qgki-gfd9e0cbf9fc3/README.md。
 
 ## 為什麼這樣組織
