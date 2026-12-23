@@ -85,15 +85,17 @@ case "$TARGET" in
     ;;
   5.4.295-moto-17303)
     # Android 15 device-info (collector app, basic) supplied 2026-12-23:
-    # fingerprint V1UGS35H.75-14-3-12, no config dump and no stock ko
-    # contents (271 listed under 5.4-gki/, SELinux-denied; that batch is
-    # GKI-config and must not be applied). Tree is the published branch
+    # fingerprint V1UGS35H.75-14-3-12, no stock ko contents (271 listed
+    # under 5.4-gki/, SELinux-denied; that batch is GKI-config and must
+    # not be applied), CRCs unproven. Tree is the published branch
     # matching the fingerprint build, head SUBLEVEL=295; config is the
-    # borrowed 274 device dump (assumption, CRCs unproven).
+    # real device /proc/config.gz dump supplied later the same day
+    # (adb staging; clang r383902b1 confirmed in CONFIG_CC_VERSION_TEXT).
     KERNEL_COMMIT=${KERNEL_COMMIT:-36e466ff088754716cb9eb91d7a79a24a61f5284}
     KERNEL_BRANCH=${KERNEL_BRANCH:-android-15-release-v1ugs35h.75-14-3-12}
     LOCALVERSION_SUFFIX="-moto-17303-g0a798237fb53"
     EXPECTED_RELEASE="5.4.295-moto-17303-g0a798237fb53"
+    CONFIG_SRC_OVERRIDE="$REPO_ROOT/devices/moto-g34/fogos-5.4.295-moto-17303-g0a798237fb53-config"
     ;;
   *) echo "unknown TARGET=$TARGET (want 5.4.274-moto-00501, 5.4.254-moto-00509, 5.4.254-moto-00513, 5.4.249-moto-00499 or 5.4.295-moto-17303)" >&2; exit 1 ;;
 esac
