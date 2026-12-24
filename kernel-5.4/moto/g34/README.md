@@ -7,7 +7,7 @@ prebuilt `.ko` and evidence status):
 - [`5.4.254-moto-00509-g37ced30109f0/`](5.4.254-moto-00509-g37ced30109f0/README.md) — second device
 - [`5.4.254-moto-00513-g0ce9abe20871/`](5.4.254-moto-00513-g0ce9abe20871/README.md) — boot.img kernel build
 - [`5.4.249-moto-00499-gf626da1d0f69/`](5.4.249-moto-00499-gf626da1d0f69/README.md) — boot.img kernel build
-- [`5.4.295-moto-17303-g0a798237fb53/`](5.4.295-moto-17303-g0a798237fb53/README.md) — Android 15 device-info build (CRCs unproven)
+- [`5.4.295-moto-17303-g0a798237fb53/`](5.4.295-moto-17303-g0a798237fb53/README.md) — Android 15 build (CRCs proven 66/66 vs device boot.img)
 
 All variants share `apatch/build.sh` and `apatch/patches/` in this
 directory so they cannot drift apart.
@@ -133,7 +133,7 @@ bash apatch/build.sh                              # 5.4.274-moto-00501
 TARGET=5.4.254-moto-00509 bash apatch/build.sh    # second device
 TARGET=5.4.254-moto-00513 bash apatch/build.sh    # boot.img build
 TARGET=5.4.249-moto-00499 bash apatch/build.sh    # boot.img build
-TARGET=5.4.295-moto-17303 bash apatch/build.sh    # Android 15, CRCs unproven
+TARGET=5.4.295-moto-17303 bash apatch/build.sh    # Android 15
 # legacy aliases: TARGET=5.4.274 / TARGET=5.4.254 (00501 / 00509)
 ```
 

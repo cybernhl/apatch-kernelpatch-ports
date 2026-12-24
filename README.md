@@ -18,7 +18,7 @@
 | Moto G34 5G (`fogos`) | `5.4.254-moto-00513-g0ce9abe20871` | [`kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/`](kernel-5.4/moto/g34/5.4.254-moto-00513-g0ce9abe20871/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00513`) | `boot.img` kernel `__kcrctab`: **62/62 match**, `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`) | `5.4.254-moto-00509-g37ced30109f0` | [`kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/`](kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00509`) | Device `boot.img` kernel `__kcrctab`: **62/62 match** (direct proof since 2026-12-21; previously inferred from 00513), `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`) | `5.4.249-moto-00499-gf626da1d0f69` | [`kernel-5.4/moto/g34/5.4.249-moto-00499-gf626da1d0f69/`](kernel-5.4/moto/g34/5.4.249-moto-00499-gf626da1d0f69/README.md) | `build-moto-g34` (matrix `5.4.249-moto-00499`) | Device `boot.img` IKCONFIG + `__kcrctab` (13,347 CRCs); trial build `__versions` 66/66 match, `module_layout 0xfe3c41cc` | Pending |
-| Moto G34 5G (`fogos`, Android 15) | `5.4.295-moto-17303-g0a798237fb53` | [`kernel-5.4/moto/g34/5.4.295-moto-17303-g0a798237fb53/`](kernel-5.4/moto/g34/5.4.295-moto-17303-g0a798237fb53/README.md) | `build-moto-g34` (matrix `5.4.295-moto-17303`) | **Unproven**: collector zip had no config/stock ko; published `android-15-release-v1ugs35h.75-14-3-12` tree + real device config dump, 66 `__versions` identical to proven 00501 set (inference), `module_layout 0xfe3c41cc` | Pending |
+| Moto G34 5G (`fogos`, Android 15) | `5.4.295-moto-17303-g0a798237fb53` | [`kernel-5.4/moto/g34/5.4.295-moto-17303-g0a798237fb53/`](kernel-5.4/moto/g34/5.4.295-moto-17303-g0a798237fb53/README.md) | `build-moto-g34` (matrix `5.4.295-moto-17303`) | Device `boot.img` IKCONFIG + `__kcrctab` (13,384 CRCs, supplied 2026-12-24); `__versions` **66/66 match** (direct proof, replacing earlier inference), `module_layout 0xfe3c41cc`; published `android-15-release-v1ugs35h.75-14-3-12` tree + real device config dump | Pending |
 | HONOR X9a 5G (`RMO-NX1`, SM6375/holi) | `5.4.274-qgki-g6bced53b6b8b` | [`kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/`](kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md) | `build-honor-x9a` | **Unproven**: HONOR source unpublished; substitute holi tree + real device config dump (2026-12-21), `module_layout 0x38282f57` from genksyms; device `MODULE_SIG_FORCE=y` may reject unsigned modules | Pending |
 | Sony Xperia 5 III (`SOG05`, pdx214, SM8350/lahaina) | `5.4.210-qgki-g55a0c74ba38a` | [`kernel-5.4/sony/xperia-5-iii/5.4.210-qgki-g55a0c74ba38a/`](kernel-5.4/sony/xperia-5-iii/5.4.210-qgki-g55a0c74ba38a/README.md) | `build-sony` (matrix `xperia-5-iii`) | **Unproven**: stock commit unpublished, no device config dump; Sony official 5.4.210 lahaina tree + QGKI merge config, `module_layout 0x7f3c5d5e` from genksyms only | Pending |
 | Sony Xperia 10 V (`SO-52D`, pdx235, SM6375/holi) | `5.4.295-qgki-g1da550e1d37c` | [`kernel-5.4/sony/xperia-10-v/5.4.295-qgki-g1da550e1d37c/`](kernel-5.4/sony/xperia-10-v/5.4.295-qgki-g1da550e1d37c/README.md) | `build-sony` (matrix `xperia-10-v`) | **Unproven**: stock commit unpublished, no device config dump; LineageOS Sony SM6375 5.4.295 tree + QGKI merge config, `module_layout 0x44da611c` from genksyms only | Pending |
@@ -279,9 +279,8 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
 - **Motorola Moto G34 5G**: [`devices/moto-g34/`](devices/moto-g34/) —
   dumped `fogos-5.4.274-config`, IKCONFIGs extracted from the 00509
   and 00499 `boot.img` kernels, `vermagic.txt` for all five variants,
-  complete `Module.symvers` tables for the 00501, 00513, 00509
-  and 00499 `boot.img` kernels, and a reconstructed (unproven)
-  symvers for the Android 15 17303 variant.
+  complete `Module.symvers` tables for the 00501, 00513, 00509,
+  00499 and Android 15 17303 `boot.img` kernels.
 - **HONOR X9a 5G**: [`devices/honor-x9a/`](devices/honor-x9a/) —
   real device `/proc/config.gz` dump (7.1.0.337, supplied
   2026-12-21), `vermagic.txt`, and reconstructed `Module.symvers`

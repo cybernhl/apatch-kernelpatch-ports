@@ -8,7 +8,7 @@
   - `5.4.254-moto-00509-g37ced30109f0`
   - `5.4.254-moto-00513-g0ce9abe20871`
   - `5.4.249-moto-00499-gf626da1d0f69`
-  - `5.4.295-moto-17303-g0a798237fb53` (Android 15, CRCs unproven)
+  - `5.4.295-moto-17303-g0a798237fb53` (Android 15)
 
 ## Files
 
@@ -35,15 +35,19 @@
 - `fogos-5.4.295-moto-17303-g0a798237fb53-config` — real device
   `/proc/config.gz` dump (6,661 lines, adb staging 2026-12-23;
   clang r383902b1 confirmed, differs from the 274 dump in 23 lines).
-- `moto-g34-5.4.295-moto-17303-Module.symvers` — **reconstructed**
-  CRC table (13,168 entries, genksyms from the published
-  `android-15-release-v1ugs35h.75-14-3-12` tree head `36e466ff…`
-  with the real device config above), **not** device-extracted:
-  no readable stock modules exist for this Android 15 variant
-  (SELinux-denied), so 17303 CRCs are unproven (the build's 66
-  `__versions` happen to be identical to the proven 00501 set,
-  `module_layout 0xfe3c41cc` — inference only). Export type column
-  is `EXPORT_SYMBOL_GPL` throughout (the reconstruction does not
-  preserve the ordinary/GPL distinction).
+- `moto-g34-5.4.295-moto-17303-Module.symvers` — complete CRC
+  table (13,384 entries: 7,281 `EXPORT_SYMBOL` + 6,103
+  `EXPORT_SYMBOL_GPL`, 5-column with namespaces) parsed from the
+  `__kcrctab` of the real 17303 `boot.img` kernel supplied
+  2026-12-24 (boot.img SHA256
+  `324e3b59e6b9887bc71a5ed9561d2f351b2c9744855c2c50bb0d4acd7212b8dc`;
+  kernelrelease `5.4.295-moto-17303-g0a798237fb53`, IKCONFIG
+  byte-identical to the device config dump above). This replaces
+  the earlier reconstructed 13,168-entry genksyms table: all
+  13,165 common CRCs agree (0 diffs), the true table adds 219
+  entries and drops 3 compiler helpers (`__ashlti3`/`__ashrti3`/
+  `__lshrti3`). The KernelPatch build's 66 `__versions` match this
+  table **66/66** (direct proof, replacing the earlier inference),
+  `module_layout 0xfe3c41cc`.
 
 Format: `0x<crc>\t<symbol>\tvmlinux\t<EXPORT_SYMBOL|EXPORT_SYMBOL_GPL>\t<namespace>`.
