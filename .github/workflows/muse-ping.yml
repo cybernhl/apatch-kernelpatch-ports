@@ -18,6 +18,7 @@ on:
   issue_comment:
     types: [created]
   workflow_run:
+    workflows: ['Build KernelPatch LKMs']
     types: [completed]
 
 permissions:
