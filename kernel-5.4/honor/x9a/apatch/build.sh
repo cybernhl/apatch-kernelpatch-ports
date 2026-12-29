@@ -16,16 +16,14 @@
 # LOCALVERSION_AUTO off (device: "-qgki" + AUTO git suffix),
 # MODULE_SIG_ALL off and MODULE_SIG_KEY=certs/signing_key.pem (the
 # device honor_signing_key.pem is unavailable; MODULE_SIG/FORCE kept).
-# NOTE: device config has MODULE_SIG_FORCE=y, so an unsigned module
-# may be rejected by finit_module even with correct CRCs unless the
-# loading path bypasses signature checking. CRCs are genksyms values
-# from the substitute tree + device config and remain UNPROVEN
-# against the real HONOR kernel (456 HONOR-only config symbols have
-# no Kconfig in the substitute tree) until a 337 boot.img __kcrctab,
-# vendor stock modules, or a real-device load proves them. The two
-# stock modules supplied 2026-12-21 came from /vendor/lib/modules/
-# 5.4-gki/ (GKI modules, module_layout 0x1e5b7ab7) and must not be
-# used as vendor-kernel CRC evidence.
+# NOTE: device config has MODULE_SIG_FORCE=y (sig_enforce=1), so an
+# unsigned module is rejected by the kernel (EKEYREJECTED) even with
+# correct CRCs/vermagic unless the loading path bypasses signature
+# checking. CRCs now come from the stock MagicOS 7.1.0.337 vmlinux.elf
+# __kcrctab table (13,978 symbols, module_layout 0xb65e8913), saved in
+# devices/honor-x9a/honor-x9a-5.4.274-qgki-Module.symvers (extracted
+# with tools/extract_stock_symvers.py). Set USE_GENKSYMS_SYMVERS=1 to
+# fall back to the old substitute-tree genksyms reconstruction.
 # Toolchain: clang r383902b1, confirmed by the device /proc/version.
 #
 # Usage: bash build.sh
@@ -132,7 +130,17 @@ echo "kernelrelease: $RELEASE"
   echo "kernelrelease mismatch: got $RELEASE want $EXPECTED_RELEASE" >&2; exit 1; }
 kbuild -j"$JOBS" modules_prepare >/dev/null
 
-echo "== [5/6] built-in objects -> Module.symvers (genksyms CRCs) =="
+STOCK_SYMVERS="$REPO_ROOT/devices/honor-x9a/honor-x9a-5.4.274-qgki-Module.symvers"
+SKIP_GENKSYMS=0
+if [ -f "$STOCK_SYMVERS" ] && [ "${USE_GENKSYMS_SYMVERS:-0}" != "1" ]; then
+  echo "== [5/6] Module.symvers (stock 7.1.0.337 vmlinux __kcrctab) =="
+  awk -F'\t' '$2=="module_layout" {print}' "$STOCK_SYMVERS"
+  cp "$STOCK_SYMVERS" "$OUT_DIR/Module.symvers"
+  cp "$STOCK_SYMVERS" "$WORKDIR/honor-x9a-$TARGET-Module.symvers"
+  SKIP_GENKSYMS=1
+fi
+if [ "$SKIP_GENKSYMS" = "0" ]; then
+echo "== [5/6] built-in objects -> Module.symvers (genksyms CRCs, fallback) =="
 # No vmlinux_prereq target in this tree and the full ThinLTO vmlinux link
 # does not fit in small CI/dev memory. Compile exactly the vmlinux deps
 # (built-in archives) and reconstruct Module.symvers from the per-object
@@ -186,6 +194,7 @@ with open(out / "Module.symvers", "w") as fh:
         fh.write(f"{crcs[sym]}\t{sym}\tvmlinux\tEXPORT_SYMBOL_GPL\t{ns}\n")
 print(f"Module.symvers: {len(crcs)} symbols, module_layout={crcs.get('module_layout')}")
 PYEOF
+fi
 
 echo "== [6/6] KernelPatch LKM =="
 kbuild -j"$JOBS" M="$KP_DIR/lkm" CONFIG_KP_LKM=m CONFIG_KP_54_COMPAT=y modules

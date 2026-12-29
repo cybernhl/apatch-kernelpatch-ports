@@ -19,7 +19,7 @@
 | Moto G34 5G (`fogos`) | `5.4.254-moto-00509-g37ced30109f0` | [`kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/`](kernel-5.4/moto/g34/5.4.254-moto-00509-g37ced30109f0/README.md) | `build-moto-g34` (matrix `5.4.254-moto-00509`) | Device `boot.img` kernel `__kcrctab`: **62/62 match** (direct proof since 2026-12-21; previously inferred from 00513), `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`) | `5.4.249-moto-00499-gf626da1d0f69` | [`kernel-5.4/moto/g34/5.4.249-moto-00499-gf626da1d0f69/`](kernel-5.4/moto/g34/5.4.249-moto-00499-gf626da1d0f69/README.md) | `build-moto-g34` (matrix `5.4.249-moto-00499`) | Device `boot.img` IKCONFIG + `__kcrctab` (13,347 CRCs); trial build `__versions` 66/66 match, `module_layout 0xfe3c41cc` | Pending |
 | Moto G34 5G (`fogos`, Android 15) | `5.4.295-moto-17303-g0a798237fb53` | [`kernel-5.4/moto/g34/5.4.295-moto-17303-g0a798237fb53/`](kernel-5.4/moto/g34/5.4.295-moto-17303-g0a798237fb53/README.md) | `build-moto-g34` (matrix `5.4.295-moto-17303`) | Device `boot.img` IKCONFIG + `__kcrctab` (13,384 CRCs, supplied 2026-12-24); `__versions` **66/66 match** (direct proof, replacing earlier inference), `module_layout 0xfe3c41cc`; published `android-15-release-v1ugs35h.75-14-3-12` tree + real device config dump | Pending |
-| HONOR X9a 5G (`RMO-NX1`, SM6375/holi) | `5.4.274-qgki-g6bced53b6b8b` | [`kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/`](kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md) | `build-honor-x9a` | **Unproven**: HONOR source unpublished; substitute holi tree + real device config dump (2026-12-21), `module_layout 0x38282f57` from genksyms; device `MODULE_SIG_FORCE=y` may reject unsigned modules | Pending |
+| HONOR X9a 5G (`RMO-NX1`, SM6375/holi) | `5.4.274-qgki-g6bced53b6b8b` | [`kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/`](kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md) | `build-honor-x9a` | HONOR source unpublished; substitute holi tree + real device config dump (2026-12-21); **stock 337 `vmlinux.elf` `__kcrctab` extracted (13,978 CRCs, `module_layout 0xb65e8913`), static blind check 65/65 match**; `MODULE_SIG_FORCE=y` still rejects unsigned modules | Pending (signature blocked) |
 | Sony Xperia 5 III (`SOG05`, pdx214, SM8350/lahaina) | `5.4.210-qgki-g55a0c74ba38a` | [`kernel-5.4/sony/xperia-5-iii/5.4.210-qgki-g55a0c74ba38a/`](kernel-5.4/sony/xperia-5-iii/5.4.210-qgki-g55a0c74ba38a/README.md) | `build-sony` (matrix `xperia-5-iii`) | **Unproven**: stock commit unpublished, no device config dump; Sony official 5.4.210 lahaina tree + QGKI merge config, `module_layout 0x7f3c5d5e` from genksyms only | Pending |
 | Sony Xperia 10 V (`SO-52D`, pdx235, SM6375/holi) | `5.4.295-qgki-g1da550e1d37c` | [`kernel-5.4/sony/xperia-10-v/5.4.295-qgki-g1da550e1d37c/`](kernel-5.4/sony/xperia-10-v/5.4.295-qgki-g1da550e1d37c/README.md) | `build-sony` (matrix `xperia-10-v`) | **Unproven**: stock commit unpublished, no device config dump; LineageOS Sony SM6375 5.4.295 tree + QGKI merge config, `module_layout 0x44da611c` from genksyms only | Pending |
 | HUAWEI P50 Pro (`JAD-AL80`, SM8350/lahaina) | `5.4.86-qgki-g25655b54fb05-dirty` | [`kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/`](kernel-5.4/huawei/p50-pro/5.4.86-qgki-g25655b54fb05-dirty/README.md) | `build-huawei-p50-pro` | **Unproven**: HUAWEI source unpublished, no device config dump; OnePlusOSS SM8350 5.4.86 lahaina tree + QGKI merge config, `module_layout 0x9b28d0d7` from genksyms only | Pending |
@@ -62,7 +62,7 @@ in [`devices/honor-x9a/`](devices/honor-x9a/README.md), so a future
 │   ├── oppo-a5/                       # CI config (vanilla-derived), vermagic, symvers
 │   ├── pixel3/                        # b1c1_defconfig, factory IKCONFIG, vermagic, symvers
 │   ├── moto-g34/                      # fogos config dump, vermagic, symvers x5 variants
-│   ├── honor-x9a/                     # 337 device config dump, vermagic, symvers (unproven)
+│   ├── honor-x9a/                     # 337 device config dump, vermagic, stock __kcrctab symvers
 │   ├── sony-xperia-5-iii/             # QGKI substitute config, vermagic, symvers (unproven)
 │   ├── sony-xperia-10-v/              # QGKI substitute config, vermagic, symvers (unproven)
 │   ├── huawei-p50-pro/                # QGKI substitute config, vermagic, symvers (unproven)
@@ -283,11 +283,15 @@ also disagree, suspect the wrong variant file or a non-stock kernel.
   00499 and Android 15 17303 `boot.img` kernels.
 - **HONOR X9a 5G**: [`devices/honor-x9a/`](devices/honor-x9a/) —
   real device `/proc/config.gz` dump (7.1.0.337, supplied
-  2026-12-21), `vermagic.txt`, and reconstructed `Module.symvers`
-  from substitute tree + device config; 337 CRCs still unproven
-  against the real HONOR kernel. Also the 7.1.0.227 firmware
-  (5.4.233) IKCONFIG and full stock `__kcrctab` CRC table extracted
-  from its `boot.img` — direct evidence for a future 233 build, not
+  2026-12-21), `vermagic.txt`, and the full stock `__kcrctab` table
+  extracted from the 7.1.0.337 `vmlinux.elf` (13,978 symbols,
+  `module_layout 0xb65e8913`, extracted by
+  `tools/extract_stock_symvers.py`; replaces the earlier genksyms
+  reconstruction). Static blind check now matches all 65
+  `__versions` entries, but `CONFIG_MODULE_SIG_FORCE=y` still
+  rejects unsigned modules. Also the 7.1.0.227 firmware (5.4.233)
+  IKCONFIG and full stock `__kcrctab` CRC table extracted from its
+  `boot.img` — direct evidence for a future 233 build, not
   applicable to 274.
 - **Sony Xperia 5 III / 10 V**: [`devices/sony-xperia-5-iii/`](devices/sony-xperia-5-iii/)
   and [`devices/sony-xperia-10-v/`](devices/sony-xperia-10-v/) —

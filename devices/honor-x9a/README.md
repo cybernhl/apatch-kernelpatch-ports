@@ -11,15 +11,20 @@
   the build input). HONOR still publishes no kernel source, so the
   substitute Motorola holi tree `e76be71a` is used; 456 HONOR-only
   config symbols have no Kconfig there and drop out in olddefconfig.
-- `honor-x9a-5.4.274-qgki-Module.symvers` — reconstructed from
-  genksyms CRCs of the substitute tree + device config (13,283
-  symbols, `module_layout 0x38282f57`; the QGKI-merge build had
-  `0xfe3c41cc`). **Still unproven against the real HONOR kernel**
-  until checked against a 337 `boot.img` `__kcrctab` or vendor stock
-  modules, or the module loads. The two stock modules supplied with
-  the config came from `/vendor/lib/modules/5.4-gki/` (GKI modules,
-  vermagic without `-qgki`, `module_layout 0x1e5b7ab7`) and are not
-  vendor-kernel CRC evidence.
+- `honor-x9a-5.4.274-qgki-Module.symvers` — **stock `__kcrctab` table
+  extracted from the MagicOS 7.1.0.337 `vmlinux.elf`** (60,671,946
+  bytes, SHA256
+  `dd7f9e6faa5d8653dc3fde194ca3cd455b565a0a60d517f90c717b014dc91082`)
+  by `../../tools/extract_stock_symvers.py`: 13,978 symbols
+  (7,808 `EXPORT_SYMBOL` + 6,170 `EXPORT_SYMBOL_GPL`, 40 namespaced
+  entries carried over from the 5.4.233 stock table),
+  `module_layout 0xb65e8913`. This replaces the earlier genksyms
+  reconstruction from the substitute tree (13,283 symbols,
+  `module_layout 0x38282f57`, only ~29.1% match against stock).
+  Static blind check against the stock CRCs now matches 65/65
+  `__versions` entries, but the kernel still enforces
+  `CONFIG_MODULE_SIG_FORCE=y` (`sig_enforce=1`) so an unsigned
+  module is rejected with `-1 EKEYREJECTED` at load time.
 
 See [`kernel-5.4/honor/x9a/`](../../kernel-5.4/honor/x9a/5.4.274-qgki-g6bced53b6b8b/README.md)
 for the full target record.
